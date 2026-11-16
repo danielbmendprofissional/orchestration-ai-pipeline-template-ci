@@ -4,11 +4,11 @@
 #   src/MeuProjeto.Api/        → app "api"   (expõe /health)
 #   src/MeuProjeto.Worker/     → app "worker"
 #   src/MeuProjeto.Infra/      → migrations do EF Core
-#   deploy/k8s/base + deploy/k8s/overlays/<dev|qa|hml|production>
+#   deploy/k8s/base + deploy/k8s/overlays/<qa|hml|production>   (não existe overlay dev: ambiente não é branch)
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     file: /ci-template.yml
-    ref: v2.0.0
+    ref: v3.0.0
 
 variables:
   APP_TECHNOLOGY: dotnet
@@ -22,6 +22,9 @@ variables:
   HEALTH_PATH: /health          # convenção do ai-base (HealthChecks do .NET)
 
 # Variáveis por ambiente (GitLab → Settings → CI/CD → Variables, com Environment scope):
-#   KUBE_CONTEXT   meu-grupo/meu-projeto:qa   (vazio no dev = sem deploy)
-#   K8S_NAMESPACE  meu-projeto
+#   KUBE_CONTEXT   meu-grupo/meu-projeto:esteira-nao-prod (qa, hml)  ·  ...:esteira-prd-local (production)
+#   K8S_NAMESPACE  qa | hml (cluster esteira-nao-prod) · o da produção (cluster esteira-prd-local)
 #   APP_URL        https://api.qa.meu-projeto.dev
+# Variáveis do projeto (Esteira e health check efêmero do merge na main):
+#   ESTEIRA_URL    URL da Esteira (obrigatória para publicar; fail-closed) · ESTEIRA_AUDIENCE esteira
+#   EPHEMERAL_HEALTH_PATH /health   (o container do merge na main precisa responder 2xx; vazio = só ficar de pé)

@@ -2,11 +2,11 @@
 # Estrutura esperada no repositório:
 #   package.json / package-lock.json / angular.json
 #   nginx/app.conf.template + nginx/security-headers.inc.template  (copiar de examples/angular/nginx)
-#   deploy/k8s/base + deploy/k8s/overlays/<dev|qa|hml|production>
+#   deploy/k8s/base + deploy/k8s/overlays/<qa|hml|production>   (não existe overlay dev: ambiente não é branch)
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     file: /ci-template.yml
-    ref: v2.0.0
+    ref: v3.0.0
 
 variables:
   APP_TECHNOLOGY: angular
@@ -17,6 +17,10 @@ variables:
   HEALTH_PATH: /healthz
 
 # Variáveis por ambiente (GitLab → Settings → CI/CD → Variables, com Environment scope):
-#   KUBE_CONTEXT   meu-grupo/meu-projeto:qa   (vazio no dev = sem deploy)
-#   K8S_NAMESPACE  meu-projeto
+#   KUBE_CONTEXT   meu-grupo/meu-projeto:esteira-nao-prod (qa, hml)  ·  ...:esteira-prd-local (production)
+#   K8S_NAMESPACE  qa | hml (cluster esteira-nao-prod) · o da produção (cluster esteira-prd-local)
 #   APP_URL        https://qa.meu-projeto.dev
+# Variáveis do projeto (preview estático e Esteira):
+#   BUILD_COMMAND build · PREVIEW_BUILD_COMMAND build:preview (script de preview, sessão e dados falsos)
+#   ESTEIRA_URL    URL da Esteira (obrigatória para publicar; fail-closed) · ESTEIRA_AUDIENCE esteira
+#   PREVIEW_KUBE_CONTEXT, PREVIEW_DOMAIN  (cluster esteira-nao-prod, namespace preview)

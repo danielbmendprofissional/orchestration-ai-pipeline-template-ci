@@ -87,6 +87,15 @@ server {
         return 200 '${APP_RUNTIME_CONFIG}';
     }
 
+    # Feature flags do AMBIENTE (ADR-0019, ADR-0021): {"B2":true,...}. Quem escreve é só a Esteira,
+    # pelo job de flag (ConfigMap <projeto>-features → APP_FEATURES_JSON). Ausente = {} = tudo desligado.
+    location = /features.json {
+        include /etc/nginx/conf.d/security-headers.inc;
+        add_header Cache-Control "no-store" always;
+        default_type application/json;
+        return 200 '${APP_FEATURES_JSON}';
+    }
+
     # -------------------------------------------------------------
     # ROTEAMENTO ANGULAR SPA
     # -------------------------------------------------------------

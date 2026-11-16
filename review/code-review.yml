@@ -1,14 +1,15 @@
 # ============================================================
 # =              TEMPLATE REVIEW - GATE DE CODE REVIEW
 # ============================================================
-# Opt-in (REVIEW_GATE_ENABLED: "true"), só em push de feature/*.
+# Opt-in (REVIEW_GATE_ENABLED: "true"), só em push de feature/* e hotfix/*.
 # Nenhuma IA roda aqui — só confere a prova deixada pelo /code-review local:
 #
 #   .code-review-ok.json  {"commit": "<sha revisado>", ...}   (raiz do repositório)
 #
 # A prova é comitada depois da revisão, então o sha gravado é o do commit revisado
 # e o push é o commit da prova logo acima dele. Aceita: sha == push, ou sha == pai do
-# push e o push mexe só no .code-review-ok.json. Bateu: abre a MR pra dev.
+# push e o push mexe só no .code-review-ok.json. Bateu: abre a MR pra main (ou REABRE a mesma,
+# se a Esteira a fechou pela reprovação: nunca abre outra no lugar).
 # Não bateu ou não existe: pipeline vermelha, nenhuma MR — rode /code-review de novo.
 #
 # Abrir MR exige GITLAB_TOKEN (project access token, escopo api, role Developer)
@@ -45,7 +46,7 @@
       echo "[ERRO] $PROOF é do commit '${REVIEWED_SHA:-<vazio>}', o push é $CI_COMMIT_SHA (pai ${PARENT_SHA:-?}, mudou: ${CHANGED:-?}). Rode /code-review de novo."
       exit 1
 
-.abrir-mr-dev:
+.abrir-mr:
   stage: review
   image:
     name: registry.gitlab.com/gitlab-org/cli:v1.119.0
@@ -62,13 +63,21 @@
         echo "[ERRO] GITLAB_TOKEN não definido no projeto — sem ele não dá pra abrir a MR"
         exit 1
       fi
-      EXISTENTE=$(glab mr list --repo "$CI_PROJECT_PATH" --source-branch "$CI_COMMIT_BRANCH" --target-branch dev 2>/dev/null | grep -c "^!" || true)
+      ALVO="${CI_DEFAULT_BRANCH:-main}"
+      EXISTENTE=$(glab mr list --repo "$CI_PROJECT_PATH" --source-branch "$CI_COMMIT_BRANCH" --target-branch "$ALVO" 2>/dev/null | grep -c "^!" || true)
       if [ "$EXISTENTE" -gt 0 ]; then
-        echo "[INFO] MR $CI_COMMIT_BRANCH → dev já existe — nada a fazer"
+        echo "[INFO] MR $CI_COMMIT_BRANCH → $ALVO já existe — nada a fazer"
+        exit 0
+      fi
+      # MR fechada pela reprovação na Esteira: reabre a MESMA (a branch nunca é apagada ao fechar)
+      FECHADA=$(glab mr list --repo "$CI_PROJECT_PATH" --source-branch "$CI_COMMIT_BRANCH" --target-branch "$ALVO" --closed 2>/dev/null | grep "^!" | head -n1 | tr -d '!' | awk '{print $1}' || true)
+      if [ -n "$FECHADA" ]; then
+        echo "[INFO] MR !$FECHADA foi fechada pela reprovação — reabrindo a mesma"
+        glab mr reopen "$FECHADA" --repo "$CI_PROJECT_PATH"
         exit 0
       fi
       glab mr create --repo "$CI_PROJECT_PATH" \
-        --source-branch "$CI_COMMIT_BRANCH" --target-branch dev \
+        --source-branch "$CI_COMMIT_BRANCH" --target-branch "$ALVO" \
         --title "$CI_COMMIT_BRANCH" \
         --description "Aberta automaticamente pelo verify-code-review (commit $CI_COMMIT_SHORT_SHA)." \
         --yes

@@ -7,11 +7,11 @@
 #   frontend/package.json, frontend/angular.json      (Angular)
 #   frontend/nginx/*.template                         (copiar de examples/angular/nginx)
 #   deploy/k8s/base: api.yaml + web.yaml (um Deployment por app, nome = nome da app)
-#   deploy/k8s/overlays/<dev|qa|hml|production>       (um overlay aplica tudo)
+#   deploy/k8s/overlays/<qa|hml|production>           (um overlay aplica tudo; não existe overlay dev)
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     file: /ci-template.yml
-    ref: v2.0.0
+    ref: v3.0.0
 
 variables:
   APP_TECHNOLOGY: "dotnet angular"

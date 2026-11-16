@@ -4,8 +4,11 @@
 # Junta os relatórios brutos de todas as ferramentas (trivy-fs, trivy-image-*,
 # opengrep, checkov, betterleaks), normaliza a severidade num lugar só e decide:
 #
-#   dev          achado >= SECURITY_FAIL_ON vira AVISO (job laranja, pipeline segue)
-#   qa/hml/prod  achado >= SECURITY_FAIL_ON BLOQUEIA o deploy
+#   mr           achado >= SECURITY_FAIL_ON vira AVISO (job laranja, pipeline segue): o review só avisa
+#   main         achado >= SECURITY_FAIL_ON BLOQUEIA (pipeline vermelha: a Esteira não abre Entrega sobre main vermelha)
+#   fluxo/promocao  achado >= SECURITY_FAIL_ON em qa, hml e produção BLOQUEIA o deploy, salvo Exceção
+#                   aprovada na Esteira (o Atalho NÃO pula esse gate)
+#   rollback     não passa por aqui: é rota de emergência
 #
 # Falso positivo aceito: listar em .security-ignore na raiz do projeto
 # (uma regra por linha: "<ruleId>" ou "<ferramenta>:<ruleId>", # comenta).
@@ -21,10 +24,10 @@
     - $RUNNER_TAG
   timeout: 10 minutes
   variables:
-    SECURITY_SCANNER_IMAGE: registry.gitlab.com/orchestration-ai/ai-pipeline/template-ci/security-scanner:v2.0.0
+    SECURITY_SCANNER_IMAGE: registry.gitlab.com/orchestration-ai/ai-pipeline/template-ci/security-scanner:v3.0.0
     SECURITY_FAIL_ON: "CRITICAL,HIGH"
     SECURITY_IGNORE_FILE: .security-ignore
-  # 3 = gate reprovado em modo aviso (dev): job fica laranja, pipeline segue.
+  # 3 = gate reprovado em modo aviso (CI de MR, DAST em produção): job fica laranja, pipeline segue.
   allow_failure:
     exit_codes: [3]
 
@@ -35,12 +38,12 @@
     - |
       set -eu
       set -- --input . --output security-report --export json,pdf \
-        --fail-on "$SECURITY_FAIL_ON" --target "$CI_PROJECT_PATH@$PIPELINE_TAG ($PIPELINE_ENV)"
+        --fail-on "$SECURITY_FAIL_ON" --target "$CI_PROJECT_PATH@$PIPELINE_TAG (${PIPELINE_ENV:-$PIPELINE_PROCESS})"
       if [ -f "$SECURITY_IGNORE_FILE" ]; then
         set -- "$@" --ignore-file "$SECURITY_IGNORE_FILE"
       fi
-      if [ "$PIPELINE_ENV" = "dev" ]; then
-        echo "[INFO] Ambiente dev — gate em modo aviso (não bloqueia)"
+      if [ "$PIPELINE_PROCESS" = "mr" ]; then
+        echo "[INFO] CI de MR — gate em modo aviso (não bloqueia)"
         set -- "$@" --warn-only
       fi
       security-scanner aggregate "$@"

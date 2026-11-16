@@ -1,22 +1,33 @@
 # ============================================================
 # =               TEMPLATE SEGURANÇA - ZAP (DAST)
 # ============================================================
-# Baseline scan do OWASP ZAP contra o ambiente recém-publicado (spider + scan
-# passivo — não ataca ativamente). Só em qa/hml (rules), nunca em produção.
+# OWASP ZAP como job DETERMINÍSTICO do pipeline (ADR-0020, ADR-0021): o agente `security` só lê o
+# relatório e quem bloqueia é a Política de segurança da Esteira.
+#
+#   ZAP_MODE (decidido no controlar-pipeline)
+#     active   qa (processo fluxo)               zap-full-scan: spider + scan ATIVO. Bloqueia crítica e alta, salvo Exceção
+#     passive  hml (promocao) e produção         zap-baseline: spider + scan PASSIVO. hml bloqueia; em produção
+#                                                (depois da Liberação) só ALERTA — nunca reverte sozinho
+#     none     review, main, rollback            nenhum DAST
+#
+# Varredura ativa nunca em hml nem em produção. O ZAP só alcança o namespace alvo (NetworkPolicy do cluster).
 #
 # Roda DEPOIS do deploy, então não impede aquele deploy: deixa a pipeline vermelha
 # (dast-gate), visível antes de alguém aprovar a próxima promoção.
 #
 # APP_URL: variável do GitLab com escopo de ambiente — URL pública do ambiente.
-.zap-baseline:
+# ZAP_IMAGE: imagem pública fixada por versão (pinar também o digest ao publicar uma versão do template).
+.zap-scan:
   stage: verify
   image:
-    name: zaproxy/zap-stable:2.17.0
+    name: ${ZAP_IMAGE}
     entrypoint: [""]
   tags:
     - $RUNNER_TAG
-  timeout: 30 minutes
+  timeout: 45 minutes
+  interruptible: true
   variables:
+    ZAP_IMAGE: zaproxy/zap-stable:2.17.0
     GIT_STRATEGY: none
   script:
     - |
@@ -28,8 +39,13 @@
       fi
 
       mkdir -p /zap/wrk
+      echo "[INFO] DAST $ZAP_MODE contra $APP_URL ($PIPELINE_ENV)"
       # -I: alerta não derruba o job — quem decide é o dast-gate
-      zap-baseline.py -t "$APP_URL" -J zap.json -I || true
+      if [ "$ZAP_MODE" = "active" ]; then
+        zap-full-scan.py -t "$APP_URL" -J zap.json -I || true
+      else
+        zap-baseline.py -t "$APP_URL" -J zap.json -I || true
+      fi
       cp /zap/wrk/zap.json ./zap.json
       echo "[INFO] zap.json gerado"
   artifacts:
@@ -38,6 +54,8 @@
     paths:
       - zap.json
 
+# Em produção (depois da Liberação) o resultado só alerta (job laranja): vira desligar o flag,
+# hotfix ou nova Fatia, decidido por um humano. Em qa e hml bloqueia a próxima promoção.
 .dast-gate:
   extends: .security-gate-base
   stage: verify
@@ -47,9 +65,13 @@
     - |
       set -eu
       set -- --input . --output dast-report --export json,pdf \
-        --fail-on "$SECURITY_FAIL_ON" --target "${APP_URL:-sem APP_URL} ($PIPELINE_ENV)"
+        --fail-on "$SECURITY_FAIL_ON" --target "${APP_URL:-sem APP_URL} ($PIPELINE_ENV, DAST $ZAP_MODE)"
       if [ -f "$SECURITY_IGNORE_FILE" ]; then
         set -- "$@" --ignore-file "$SECURITY_IGNORE_FILE"
+      fi
+      if [ "$PIPELINE_ENV" = "production" ]; then
+        echo "[INFO] Produção — o DAST só alerta (não reverte nem bloqueia)"
+        set -- "$@" --warn-only
       fi
       security-scanner aggregate "$@"
   artifacts:

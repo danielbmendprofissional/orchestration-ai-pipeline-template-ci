@@ -1,15 +1,18 @@
 # ============================================================
 # =              TEMPLATE REVIEW - FECHAR A FATIA NO MERGE
 # ============================================================
-# Opt-in (FECHAR_FATIA_ENABLED: "true"), só em push na dev (= o merge de uma MR de fatia).
+# Opt-in (FECHAR_FATIA_ENABLED: "true"), só em push na main (= o merge de uma MR de fatia, feito pelo bot).
 # Nenhuma IA roda aqui. O job:
 #   1. acha as MRs mergeadas que contêm o commit do push e delas tira o código da fatia
 #      (branch feature/b2-<slug> ou título "B2 — …");
-#   2. confere, em cada repositório de SLICE_REPOS, se sobrou MR aberta da fatia pra dev — sobrou,
-#      espera o merge dela (esse job roda de novo no push seguinte);
+#   2. confere, em cada repositório de SLICE_REPOS, se sobrou MR aberta da fatia pra main — sobrou,
+#      espera o merge dela (esse job roda de novo no push seguinte). Numa Fatia `api + frontend` isso
+#      faz o `fechar-fatia` esperar a ÚLTIMA MR; por isso a MR nunca usa `Closes` nessas Fatias;
 #   3. todas mergeadas: nota na issue-mãe com os links, fecha as filhas e a mãe, tira o label
 #      em-execucao. A linha do specs/README.md ele não toca (é commit no workspace).
 # A rede de segurança continua no /implement-task, /to-spec e /fatia ("Fechar a fatia").
+# A destruição do preview/review da Fatia NÃO é daqui (esta imagem não tem kubectl): a Esteira,
+# ao receber o webhook de merge ou de MR fechada, dispara o processo `preview-destroy`.
 #
 #   FECHAR_FATIA_ENABLED  "true" liga o job (default "false")
 #   WORKSPACE_PROJECT     caminho do projeto das issues, ex: orchestration-ai/esteira/esteira-workspace
@@ -51,8 +54,8 @@
         canon(mr.source_branch.match(/^feature\/([a-z]+\d+[a-z]?)-/)?.[1] ?? mr.title.match(/^([A-Z]+\d+[a-z]?) — /)?.[1] ?? '');
 
       const doPush = await call('GET', `/projects/${env.CI_PROJECT_ID}/repository/commits/${env.CI_COMMIT_SHA}/merge_requests`);
-      const codes = [...new Set(doPush.filter((m) => m.target_branch === 'dev' && m.state === 'merged').map(codeOf).filter(Boolean))];
-      if (!codes.length) { console.log('[INFO] push em dev sem MR de fatia — nada a fechar'); process.exit(0); }
+      const codes = [...new Set(doPush.filter((m) => m.target_branch === env.CI_DEFAULT_BRANCH && m.state === 'merged').map(codeOf).filter(Boolean))];
+      if (!codes.length) { console.log('[INFO] push na main sem MR de fatia — nada a fechar'); process.exit(0); }
 
       const W = enc(env.WORKSPACE_PROJECT);
       for (const code of codes) {
@@ -62,7 +65,7 @@
         const mergeadas = [];
         for (const repo of env.SLICE_REPOS.split(/\s+/).filter(Boolean)) {
           for (const state of ['opened', 'merged']) {
-            const lista = await call('GET', `/projects/${enc(repo)}/merge_requests?target_branch=dev&state=${state}&per_page=100`);
+            const lista = await call('GET', `/projects/${enc(repo)}/merge_requests?target_branch=${env.CI_DEFAULT_BRANCH}&state=${state}&per_page=100`);
             for (const m of lista.filter(dela)) (state === 'opened' ? abertas++ : mergeadas.push(m.web_url));
           }
         }
@@ -75,7 +78,7 @@
         if (!mae) { console.log(`[INFO] ${code}: issue-mãe aberta não encontrada em ${env.WORKSPACE_PROJECT} — nada a fechar`); continue; }
 
         await call('POST', `/projects/${W}/issues/${mae.iid}/notes`, {
-          body: `Fatia **${code}** mergeada em \`dev\`: ${mergeadas.join(' · ')}. Fechada pelo CI (${env.CI_PIPELINE_URL ?? 'pipeline'}).`,
+          body: `Fatia **${code}** mergeada na \`${env.CI_DEFAULT_BRANCH}\`: ${mergeadas.join(' · ')}. Fechada pelo CI (${env.CI_PIPELINE_URL ?? 'pipeline'}).`,
         });
         for (const f of filhas) await call('PUT', `/projects/${W}/issues/${f.iid}`, { state_event: 'close' });
         await call('PUT', `/projects/${W}/issues/${mae.iid}`, { state_event: 'close', remove_labels: 'em-execucao' });

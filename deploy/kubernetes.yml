@@ -4,19 +4,27 @@
 # Deploy via GitLab Agent for Kubernetes (o cluster abre conexão de saída pro
 # GitLab — nenhuma API do Kubernetes exposta, nenhum kubeconfig guardado no CI).
 #
+# Roda nos processos `fluxo` (qa, ou produção com Atalho), `promocao` (hml, produção) e
+# `rollback` (só o Ambiente afetado). A aprovação humana é da Esteira, antes do disparo.
+#
 # Sequência:
-#   1. migrations (só .NET com EF_PROJECT): Job no cluster rodando o efbundle,
-#      com a connection string lida de um Secret do próprio cluster
+#   0. flags: o estado dos flags do Ambiente (FLAGS_ESTADO, devolvido pela Esteira no
+#      esteira-abrir) vira o ConfigMap <projeto>-features. O estado do flag pertence ao
+#      AMBIENTE, não à imagem: subir um Artefato novo não liga nem desliga flag.
+#   1. migrations (só .NET com EF_PROJECT; nunca no rollback): Job no cluster rodando o
+#      efbundle, com a connection string lida de um Secret do próprio cluster
 #   2. kustomize: troca a imagem de cada app pelo digest e aplica o overlay do ambiente
 #   3. rollout status de cada Deployment — falhou, desfaz (rollout undo) e reprova
 #
 # Banco é só pra frente: o rollback volta a imagem, não o schema. Migrations
-# precisam ser compatíveis com a versão anterior da app (expand/contract).
+# precisam ser compatíveis com a versão anterior da app (expand/contract); um `contract`
+# invalida o rollback para versões anteriores a ele (a Esteira avisa ou bloqueia).
 #
 # Variáveis com ESCOPO DE AMBIENTE (GitLab → Settings → CI/CD → Variables):
-#   KUBE_CONTEXT     contexto do agent, ex: meu-grupo/meu-projeto:qa
-#                    vazio = ambiente sem cluster → deploy pulado (ex: dev)
-#   K8S_NAMESPACE    namespace da app no cluster
+#   KUBE_CONTEXT     contexto do agent, ex: meu-grupo/meu-projeto:qa. qa e hml apontam o
+#                    cluster `esteira-nao-prod`; production aponta o `esteira-prd-local`.
+#                    Não existe ambiente dev. Vazio = ambiente sem cluster → deploy pulado
+#   K8S_NAMESPACE    namespace da app no cluster (qa, hml; produção no outro cluster)
 #   APP_URL          URL pública do ambiente (environment url, smoke-test, ZAP)
 #
 # Variáveis do projeto (defaults):
@@ -73,7 +81,7 @@
       NS="$K8S_NAMESPACE"
 
       echo "======================================"
-      echo "= DEPLOY $PIPELINE_TAG → $PIPELINE_ENV ($NS)"
+      echo "= DEPLOY ($PIPELINE_PROCESS) $PIPELINE_TAG → $PIPELINE_ENV ($NS)"
       echo "======================================"
 
       APPS=""
@@ -89,9 +97,33 @@
       done
 
       # ------------------------------------------------------------
-      # 1. MIGRATIONS
+      # 0. FLAGS (estado do Ambiente, vindo da Esteira)
       # ------------------------------------------------------------
-      if [ -n "$MIGRATOR_REF" ]; then
+      # FLAGS_ESTADO: "B2=true,B3=false" → ConfigMap <projeto>-features com Features__B2=true...
+      # (no .NET, a variável de ambiente Features__B2 é a chave Features:B2). Flag ausente conta
+      # como desligado, no código; o app lê o ConfigMap com `envFrom ... optional: true`.
+      FEATURES_CM="$CI_PROJECT_NAME-features"
+      ARGS=""
+      JSON=""
+      for kv in $(echo "${FLAGS_ESTADO:-}" | tr ',' ' '); do
+        code="${kv%%=*}"; val="${kv#*=}"
+        case "$val" in true|false) ;; *) echo "[ERRO] FLAGS_ESTADO inválido em '$kv' (esperado Código=true|false)"; exit 1 ;; esac
+        printf '%s' "$code" | grep -Eq '^[A-Za-z]+[0-9]+[A-Za-z]?$' || { echo "[ERRO] código de Fatia inválido em FLAGS_ESTADO: '$code'"; exit 1; }
+        ARGS="$ARGS --from-literal=Features__$code=$val"
+        JSON="${JSON:+$JSON,}\"$code\":$val"
+      done
+      # o front lê os mesmos flags em /features.json (APP_FEATURES_JSON, servido pelo nginx)
+      ARGS="$ARGS --from-literal=APP_FEATURES_JSON={$JSON}"
+      # shellcheck disable=SC2086
+      kubectl -n "$NS" create configmap "$FEATURES_CM" $ARGS --dry-run=client -o yaml \
+        | kubectl -n "$NS" label --local -f - app.kubernetes.io/part-of="$CI_PROJECT_NAME" esteira/estado-de-flags=true -o yaml \
+        | kubectl -n "$NS" apply -f -
+      echo "[INFO] Flags de $PIPELINE_ENV: ${FLAGS_ESTADO:-<nenhum — tudo desligado>}"
+
+      # ------------------------------------------------------------
+      # 1. MIGRATIONS (nunca no rollback: o banco só anda pra frente)
+      # ------------------------------------------------------------
+      if [ -n "$MIGRATOR_REF" ] && [ "$PIPELINE_PROCESS" != "rollback" ]; then
         JOB="$CI_PROJECT_NAME-migrate-$CI_PIPELINE_ID"
         echo "[INFO] Migrations: Job $JOB ($MIGRATOR_REF)"
 

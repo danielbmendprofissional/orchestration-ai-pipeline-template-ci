@@ -1,0 +1,108 @@
+# ============================================================
+# =               TEMPLATE FLAGS (FEATURE FLAGS)
+# ============================================================
+# Só a Esteira liga e desliga flag (ADR-0019, ADR-0021): ela dispara este job (processos
+# `flag` e `liberacao`) e guarda o rastro no GitLab. O estado pertence ao AMBIENTE, não à imagem.
+#
+#   FLAGS_ESTADO     estado COMPLETO desejado do Ambiente, devolvido pela Esteira no
+#                    esteira-abrir: "B2=true,B3=false" (código da Fatia → Features:<código>)
+#   FLAG_READ_ONLY   "true" = não altera nada: só lê o estado real do cluster e o publica em
+#                    flags-real.json (a Esteira o usa para detectar flag alterado fora dela)
+#
+# Aplicar uma mudança = atualizar o ConfigMap <projeto>-features e REINICIAR os pods
+# (rollout restart, sem build): no .NET a configuração é lida no start; no front, o
+# /config.json em runtime também é montado no start do pod. O job só termina quando o
+# rollout termina — é o sinal de "aplicado". Flag ausente conta como desligado, no código.
+#
+# Mesmo `resource_group` do deploy: nunca um flag e um deploy ao mesmo tempo no mesmo Ambiente.
+.apply-flags:
+  stage: deploy
+  image:
+    name: alpine/k8s:1.37.1
+    entrypoint: [""]
+  tags:
+    - $RUNNER_TAG
+  timeout: 20 minutes
+  resource_group: deploy-$PIPELINE_ENV
+  environment:
+    name: $PIPELINE_ENV
+    url: $APP_URL
+  variables:
+    ROLLOUT_TIMEOUT: 5m
+  script:
+    - |
+      set -eu
+
+      if [ -z "${KUBE_CONTEXT:-}" ] || [ -z "${K8S_NAMESPACE:-}" ]; then
+        echo "[ERRO] KUBE_CONTEXT/K8S_NAMESPACE não definidos para o ambiente '$PIPELINE_ENV'"
+        exit 1
+      fi
+      kubectl config use-context "$KUBE_CONTEXT"
+      NS="$K8S_NAMESPACE"
+      FEATURES_CM="$CI_PROJECT_NAME-features"
+
+      # Deployments do projeto = nomes das apps (iguais aos de DOTNET_APPS / ANGULAR_APP_NAME)
+      APPS=""
+      if [ "${BUILD_DOTNET:-false}" = "true" ]; then
+        for entry in $DOTNET_APPS; do APPS="$APPS ${entry%%=*}"; done
+      fi
+      if [ "${BUILD_ANGULAR:-false}" = "true" ]; then APPS="$APPS ${ANGULAR_APP_NAME:-web}"; fi
+
+      # ------------------------------------------------------------
+      # Só leitura: o estado REAL no cluster
+      # ------------------------------------------------------------
+      if [ "${FLAG_READ_ONLY:-false}" = "true" ]; then
+        echo "[INFO] Leitura do estado real dos flags em $PIPELINE_ENV ($NS)"
+        if kubectl -n "$NS" get configmap "$FEATURES_CM" -o json > cm.json 2>/dev/null; then
+          kubectl -n "$NS" get configmap "$FEATURES_CM" -o jsonpath='{.data}' > flags-real.json
+        else
+          echo '{}' > flags-real.json
+        fi
+        echo "[INFO] flags-real.json:"
+        cat flags-real.json; echo
+        exit 0
+      fi
+
+      # ------------------------------------------------------------
+      # Alterar
+      # ------------------------------------------------------------
+      ARGS=""
+      JSON=""
+      for kv in $(echo "${FLAGS_ESTADO:-}" | tr ',' ' '); do
+        code="${kv%%=*}"; val="${kv#*=}"
+        case "$val" in true|false) ;; *) echo "[ERRO] FLAGS_ESTADO inválido em '$kv' (esperado Código=true|false)"; exit 1 ;; esac
+        printf '%s' "$code" | grep -Eq '^[A-Za-z]+[0-9]+[A-Za-z]?$' || { echo "[ERRO] código de Fatia inválido: '$code'"; exit 1; }
+        ARGS="$ARGS --from-literal=Features__$code=$val"
+        JSON="${JSON:+$JSON,}\"$code\":$val"
+      done
+      # o front lê os mesmos flags em /features.json (APP_FEATURES_JSON, servido pelo nginx)
+      ARGS="$ARGS --from-literal=APP_FEATURES_JSON={$JSON}"
+
+      echo "======================================"
+      echo "= FLAGS ($PIPELINE_PROCESS) → $PIPELINE_ENV ($NS)"
+      echo "======================================"
+      echo "[INFO] Estado desejado: ${FLAGS_ESTADO:-<tudo desligado>}"
+      # shellcheck disable=SC2086
+      kubectl -n "$NS" create configmap "$FEATURES_CM" $ARGS --dry-run=client -o yaml \
+        | kubectl -n "$NS" label --local -f - app.kubernetes.io/part-of="$CI_PROJECT_NAME" esteira/estado-de-flags=true -o yaml \
+        | kubectl -n "$NS" apply -f -
+
+      FAILED=""
+      for name in $APPS; do
+        echo "[INFO] Reiniciando deployment/$name para ler o estado novo"
+        kubectl -n "$NS" rollout restart "deployment/$name"
+      done
+      for name in $APPS; do
+        kubectl -n "$NS" rollout status "deployment/$name" --timeout="$ROLLOUT_TIMEOUT" || FAILED="$FAILED $name"
+      done
+      if [ -n "$FAILED" ]; then
+        echo "[ERRO] Rollout falhou em:$FAILED — o ConfigMap já foi atualizado; a Esteira decide entre refazer ou restaurar o estado anterior"
+        exit 1
+      fi
+      echo "[INFO] Flags aplicados em $PIPELINE_ENV"
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - flags-real.json
+    expose_as: "Estado real dos flags"

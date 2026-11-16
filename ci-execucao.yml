@@ -1,12 +1,20 @@
 # ============================================================
 # =                 TEMPLATE BASE - EXECUTOR
 # ============================================================
-# Pipeline filho. Ordem lógica:
-#   build → test → image → security → gate → deploy → verify
-# Os scans de código não dependem do build e começam junto com ele (needs: []).
+# Pipeline filho. O PIPELINE_PROCESS (decidido no controlar-pipeline) escolhe os jobs:
+#
+#   mr / main   build → test → scans de código → gate            (main: + imagem efêmera com health check)
+#   fluxo       build → image (push :SHA) → trivy → gate → deploy → smoke → ZAP ativo (qa)
+#   promocao    image (resolve) → trivy → gate → deploy → smoke → ZAP passivo (hml)
+#   liberacao   flag (liga em produção) → smoke (só leitura) → ZAP passivo
+#   flag        altera (ou só lê) os flags de um Ambiente
+#   rollback    image (resolve o SHA anterior) → deploy → smoke
+#   rotulo      aplica a versão X.Y.Z (sem "v") ao Artefato
+#   preview     build do front em modo preview → nginx no namespace `preview`
+#   preview-destroy / limpeza   apaga previews e tags descartáveis
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
-    ref: v2.0.0
+    ref: v3.0.0
     file:
       - /common/rules.yml
       - /build/dotnet.yml
@@ -21,6 +29,8 @@ include:
       - /security/gate.yml
       - /security/zap.yml
       - /deploy/kubernetes.yml
+      - /deploy/flags.yml
+      - /deploy/preview.yml
       - /verify/smoke-test.yml
 
 variables:
@@ -48,6 +58,11 @@ build-angular:
   rules:
     - !reference [.rules-build-angular, rules]
 
+build-angular-preview:
+  extends: .build-angular-preview
+  rules:
+    - !reference [.rules-build-angular-preview, rules]
+
 # ============================================================
 # = TEST
 # ============================================================
@@ -64,7 +79,7 @@ test-angular:
     - !reference [.rules-test-angular, rules]
 
 # ============================================================
-# = IMAGEM (build once / deploy many)
+# = IMAGEM (Artefato por SHA; build uma vez, no fluxo)
 # ============================================================
 image:
   extends: .image
@@ -73,6 +88,9 @@ image:
       artifacts: true
       optional: true
     - job: build-angular
+      artifacts: true
+      optional: true
+    - job: build-angular-preview
       artifacts: true
       optional: true
     - job: test-dotnet
@@ -140,10 +158,10 @@ security-gate:
     - job: security-trivy-image
       optional: true
   rules:
-    - !reference [.rules-security-image, rules]
+    - !reference [.rules-security-gate, rules]
 
 # ============================================================
-# = DEPLOY
+# = DEPLOY / FLAGS / PREVIEW
 # ============================================================
 deploy:
   extends: .deploy-kubernetes
@@ -156,6 +174,32 @@ deploy:
   rules:
     - !reference [.rules-deploy, rules]
 
+flag:
+  extends: .apply-flags
+  needs: []
+  rules:
+    - !reference [.rules-flag, rules]
+
+preview-deploy:
+  extends: .preview-deploy
+  needs:
+    - job: image
+      artifacts: true
+  rules:
+    - !reference [.rules-preview, rules]
+
+preview-destroy:
+  extends: .preview-destroy
+  needs: []
+  rules:
+    - !reference [.rules-preview-destroy, rules]
+
+registry-limpeza:
+  extends: .registry-limpeza
+  needs: []
+  rules:
+    - !reference [.rules-registry-limpeza, rules]
+
 # ============================================================
 # = VERIFICAÇÃO PÓS-DEPLOY
 # ============================================================
@@ -163,11 +207,14 @@ smoke-test:
   extends: .smoke-test
   needs:
     - job: deploy
+      optional: true
+    - job: flag
+      optional: true
   rules:
     - !reference [.rules-smoke-test, rules]
 
 dast-zap:
-  extends: .zap-baseline
+  extends: .zap-scan
   needs:
     - job: smoke-test
   rules:

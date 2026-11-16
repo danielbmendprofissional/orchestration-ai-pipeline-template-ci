@@ -2,108 +2,169 @@
 # =                       BASE RULES
 # ============================================================
 #
-#   PIPELINE_PROCESS : tag | promotion | hotfix | minor   (controlar-pipeline)
+#   PIPELINE_PROCESS : mr | main | fluxo | promocao | liberacao | flag | rollback | rotulo
+#                      | preview | preview-destroy | limpeza          (controlar-pipeline)
+#   PIPELINE_ENV     : qa | hml | production (vazio em mr/main/preview/limpeza)
 #   BUILD_KIND       : dotnet | angular | dotnet+angular  (informativo)
 #   BUILD_DOTNET / BUILD_ANGULAR : true | false           (definir-kind — monorepo liga os dois)
 #   DEPLOY_KIND      : kubernetes                         (definir-kind)
+#   ZAP_MODE         : active | passive | none            (controlar-pipeline)
 #
-#   Build once / deploy many: só tag (candidata), hotfix e minor compilam e
-#   geram imagem. Promotion reaproveita a imagem da tag (mesmo digest), e a tag
-#   final vinda de candidata só recebe a tag nova apontando pro mesmo digest.
-#
+#   Artefato único: a imagem oficial nasce UMA vez, no processo `fluxo` (tag = SHA do
+#   commit escolhido pela Esteira) e é promovida por digest. O merge na `main` só roda CI
+#   (build, testes, scans e um health check efêmero da imagem, sem push) — nunca gera
+#   Artefato oficial.
 
+# Em que pipelines o controle roda (o workflow já filtra o resto).
 .rules-controlar-pipeline:
   rules:
-    - if: '$CI_COMMIT_TAG'
-      when: on_success
-    - if: '$CI_COMMIT_BRANCH =~ /^(qa|hml|main)$/'
-      when: on_success
-    - when: never
+    - when: on_success
 
 .rules-fechar-fatia:
   rules:
-    - if: '$CI_COMMIT_BRANCH == "dev" && $FECHAR_FATIA_ENABLED == "true"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $FECHAR_FATIA_ENABLED == "true"'
       when: on_success
     - when: never
 
 .rules-review:
   rules:
-    - if: '$CI_COMMIT_BRANCH =~ /^feature\// && $REVIEW_GATE_ENABLED == "true"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(feature|hotfix)\// && $REVIEW_GATE_ENABLED == "true"'
       when: on_success
     - when: never
 
+# ---------------- build e testes (CI de MR e da main; build do Artefato no fluxo)
+
 .rules-build-dotnet:
   rules:
-    - if: '$BUILD_DOTNET == "true" && $PIPELINE_PROCESS =~ /^(tag|hotfix|minor)$/'
+    - if: '$BUILD_DOTNET == "true" && $PIPELINE_PROCESS =~ /^(mr|main|fluxo)$/'
       when: on_success
     - when: never
 
 .rules-build-angular:
   rules:
-    - if: '$BUILD_ANGULAR == "true" && $PIPELINE_PROCESS =~ /^(tag|hotfix|minor)$/'
+    - if: '$BUILD_ANGULAR == "true" && $PIPELINE_PROCESS =~ /^(mr|main|fluxo)$/'
       when: on_success
     - when: never
 
+# Preview estático do front: build em modo preview (sessão falsa e dados falsos).
+.rules-build-angular-preview:
+  rules:
+    - if: '$BUILD_ANGULAR == "true" && $PIPELINE_PROCESS == "preview"'
+      when: on_success
+    - when: never
+
+# Os testes rodam no CI (mr, main); o fluxo reaproveita o que a main já provou.
 .rules-test-dotnet:
   rules:
-    - if: '$BUILD_DOTNET == "true" && $PIPELINE_PROCESS =~ /^(tag|hotfix|minor)$/ && $DOTNET_TESTS != null && $DOTNET_TESTS != ""'
+    - if: '$BUILD_DOTNET == "true" && $PIPELINE_PROCESS =~ /^(mr|main)$/ && $DOTNET_TESTS != null && $DOTNET_TESTS != ""'
       when: on_success
     - when: never
 
 .rules-test-angular:
   rules:
-    - if: '$BUILD_ANGULAR == "true" && $PIPELINE_PROCESS =~ /^(tag|hotfix|minor)$/ && $TEST_COMMAND != null && $TEST_COMMAND != ""'
+    - if: '$BUILD_ANGULAR == "true" && $PIPELINE_PROCESS =~ /^(mr|main)$/ && $TEST_COMMAND != null && $TEST_COMMAND != ""'
       when: on_success
     - when: never
 
+# ---------------- imagem
+#   main      → modo "efemera": builda e testa o container, sem push (health check)
+#   fluxo     → modo "build":   builda e publica :<SHA> (Artefato oficial)
+#   promocao / rollback → modo "resolve": só confirma que :<SHA> existe e pega o digest
+#   rotulo    → modo "rotulo":  :<SHA> ganha também :X.Y.Z (mesmo digest)
+#   preview   → modo "preview": builda o front em modo preview e publica :preview-<fatia>-<sha7>
 .rules-image:
   rules:
-    - if: '$PIPELINE_PROCESS =~ /^(tag|promotion|hotfix|minor)$/'
+    - if: '$PIPELINE_PROCESS =~ /^(main|fluxo|promocao|rollback|rotulo|preview)$/'
       when: on_success
     - when: never
 
-# Scans de código: só quando há build (o código de uma promotion é o mesmo da tag).
+# ---------------- segurança
+
+# Scans de código: CI de MR e da main. O código do fluxo/promoção é o mesmo que a main já escaneou.
 .rules-security-code:
   rules:
     - if: '$SKIP_SECURITY == "true"'
       when: never
-    - if: '$PIPELINE_PROCESS =~ /^(tag|hotfix|minor)$/'
+    - if: '$PIPELINE_PROCESS =~ /^(mr|main)$/'
       when: on_success
     - when: never
 
-# Scan da imagem e gate: toda pipeline — CVE novo pode ter surgido desde o build.
+# Scan da imagem: só onde há imagem no registry. Toda promoção reescaneia (CVE novo pode ter surgido).
 .rules-security-image:
   rules:
     - if: '$SKIP_SECURITY == "true"'
       when: never
-    - if: '$PIPELINE_PROCESS =~ /^(tag|promotion|hotfix|minor)$/'
+    - if: '$PIPELINE_PROCESS =~ /^(fluxo|promocao)$/'
       when: on_success
     - when: never
 
+# Gate: mr (só avisa), main (bloqueia), fluxo e promocao (bloqueia, salvo Exceção na Esteira).
+# Rollback nunca é barrado por scanner: é rota de emergência.
+.rules-security-gate:
+  rules:
+    - if: '$SKIP_SECURITY == "true"'
+      when: never
+    - if: '$PIPELINE_PROCESS =~ /^(mr|main|fluxo|promocao)$/'
+      when: on_success
+    - when: never
+
+# ---------------- deploy e verificações
+
+# A aprovação humana é da Esteira, antes do disparo: não há `when: manual` aqui.
 .rules-deploy:
   rules:
     - if: '$SKIP_DEPLOY == "true"'
       when: never
-    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_ENV == "production"'
-      when: manual
-      allow_failure: false
-    - if: '$DEPLOY_KIND == "kubernetes"'
+    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_PROCESS =~ /^(fluxo|promocao|rollback)$/'
       when: on_success
     - when: never
 
+.rules-flag:
+  rules:
+    - if: '$SKIP_DEPLOY == "true"'
+      when: never
+    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_PROCESS =~ /^(flag|liberacao)$/'
+      when: on_success
+    - when: never
+
+# Smoke (só leitura): depois de deploy ou de liberação.
 .rules-smoke-test:
   rules:
     - if: '$SKIP_DEPLOY == "true"'
       when: never
-    - if: '$DEPLOY_KIND == "kubernetes"'
+    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_PROCESS =~ /^(fluxo|promocao|rollback|liberacao)$/'
       when: on_success
     - when: never
 
-# DAST só nos ambientes de validação — nunca atacar produção, nem passivamente.
+# DAST: ativo no qa (fluxo), passivo no hml e em produção depois da Liberação, nenhum no review.
 .rules-dast:
   rules:
     - if: '$SKIP_DEPLOY == "true" || $SKIP_SECURITY == "true"'
       when: never
-    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_ENV =~ /^(qa|hml)$/'
+    - if: '$DEPLOY_KIND == "kubernetes" && $ZAP_MODE =~ /^(active|passive)$/'
+      when: on_success
+    - when: never
+
+.rules-rotulo:
+  rules:
+    - if: '$PIPELINE_PROCESS == "rotulo"'
+      when: on_success
+    - when: never
+
+.rules-preview:
+  rules:
+    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_PROCESS == "preview"'
+      when: on_success
+    - when: never
+
+.rules-preview-destroy:
+  rules:
+    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_PROCESS =~ /^(preview-destroy|limpeza)$/'
+      when: on_success
+    - when: never
+
+.rules-registry-limpeza:
+  rules:
+    - if: '$PIPELINE_PROCESS == "limpeza"'
       when: on_success
     - when: never

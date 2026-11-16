@@ -1,12 +1,16 @@
 # ============================================================
 # =                   TEMPLATE BASE – CI
 # ============================================================
-# Ponto de entrada do projeto consumidor. Valida o fluxo de tag/promoção
+# Ponto de entrada do projeto consumidor. Decide o processo do pipeline
 # (controlar-pipeline), valida o contrato do projeto (definir-kind) e dispara
 # o pipeline filho (ci-execucao) com as variáveis já resolvidas.
+#
+# Modelo trunk-based: só `main`, `feature/*` e `hotfix/*`. Ambiente não é branch,
+# não há tag rcN. A Esteira dispara (trigger) os processos que publicam;
+# push só roda CI. Ver README e docs/pipeline-trunk-based.md.
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
-    ref: v2.0.0
+    ref: v3.0.0
     file:
       - /common/controlar-pipeline.yml
       - /common/rules.yml
@@ -16,22 +20,31 @@ include:
 variables:
   # Tag do runner self-hosted (executor Docker, privileged — o job de imagem usa docker:dind).
   RUNNER_TAG: "self-hosted"
-  # Gate de code review em feature/* (review/code-review.yml) — o projeto liga com "true".
+  # Gate de code review em feature/* e hotfix/* (review/code-review.yml) — o projeto liga com "true".
   REVIEW_GATE_ENABLED: "false"
-  # Fecha a fatia (mãe + filhas) quando a MR dela é mergeada na dev (review/fechar-fatia.yml) — o projeto liga com "true"
+  # Fecha a fatia (mãe + filhas) quando a MR dela é mergeada na main (review/fechar-fatia.yml) — o projeto liga com "true"
   # e define WORKSPACE_PROJECT e SLICE_REPOS.
   FECHAR_FATIA_ENABLED: "false"
+  # Esteira (contrato /api/pipeline/v2). ESTEIRA_URL é obrigatória nos processos que publicam.
+  ESTEIRA_AUDIENCE: "esteira"
+  # "true" só nos repositórios da própria Esteira: fora do esquema de Entrega, promoção manual (ADR-0018, ADR-0025).
+  ESTEIRA_FALLBACK: "false"
 
 workflow:
-  name: 'Controle de pipeline — $CI_COMMIT_BRANCH$CI_COMMIT_TAG'
+  name: 'Pipeline — $PIPELINE_PROCESS $CI_COMMIT_BRANCH$CI_COMMIT_TAG'
   rules:
-    - if: '$CI_COMMIT_TAG'
+    # Tag nunca dispara pipeline por push (o bot cria fluxo/<id> e X.Y.Z; quem manda é o trigger).
+    - if: '$CI_COMMIT_TAG && $CI_PIPELINE_SOURCE == "push"'
+      when: never
+    # Disparos do bot da Esteira, do schedule de limpeza e (só repositório da própria Esteira) da tela do GitLab.
+    - if: '$CI_PIPELINE_SOURCE =~ /^(trigger|pipeline|schedule)$/'
       when: always
-    - if: '$CI_COMMIT_BRANCH =~ /^(qa|hml|main)$/'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $ESTEIRA_FALLBACK == "true"'
       when: always
-    - if: '$CI_COMMIT_BRANCH =~ /^feature\// && $REVIEW_GATE_ENABLED == "true"'
+    # CI: push na main (merge do bot) e em feature/* e hotfix/* (a MR já nasce testada).
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       when: always
-    - if: '$CI_COMMIT_BRANCH == "dev" && $FECHAR_FATIA_ENABLED == "true"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(feature|hotfix)\//'
       when: always
     - when: never
 
@@ -42,20 +55,20 @@ stages:
   - trigger
 
 # ============================================================
-# = REVIEW (feature/* → MR pra dev)
+# = REVIEW (feature/* e hotfix/* → MR pra main)
 # ============================================================
 verify-code-review:
   extends: .verify-code-review
   rules: !reference [.rules-review, rules]
 
-abrir-mr-dev:
-  extends: .abrir-mr-dev
+abrir-mr:
+  extends: .abrir-mr
   needs:
     - verify-code-review
   rules: !reference [.rules-review, rules]
 
 # ============================================================
-# = FECHAR A FATIA (merge na dev)
+# = FECHAR A FATIA (merge na main)
 # ============================================================
 fechar-fatia:
   extends: .fechar-fatia
@@ -90,7 +103,7 @@ disparar-execucao:
     include:
       - project: orchestration-ai/ai-pipeline/template-ci
         file: /ci-execucao.yml
-        ref: v2.0.0
+        ref: v3.0.0
     strategy: depend
     forward:
       pipeline_variables: true
@@ -98,9 +111,8 @@ disparar-execucao:
     PIPELINE_PROCESS: $PIPELINE_PROCESS
     PIPELINE_ENV: $PIPELINE_ENV
     PIPELINE_TAG: $PIPELINE_TAG
-    PIPELINE_TAG_KIND: $PIPELINE_TAG_KIND
-    PIPELINE_SOURCE_TAG: $PIPELINE_SOURCE_TAG
-    PIPELINE_MAJOR: $PIPELINE_MAJOR
+    FLAGS_ESTADO: $FLAGS_ESTADO
+    ZAP_MODE: $ZAP_MODE
     BUILD_KIND: $BUILD_KIND
     BUILD_DOTNET: $BUILD_DOTNET
     BUILD_ANGULAR: $BUILD_ANGULAR

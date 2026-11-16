@@ -1,8 +1,10 @@
 # ============================================================
 # =                  TEMPLATE SMOKE TEST
 # ============================================================
-# Healthcheck HTTP com retry depois do deploy. Não desfaz o deploy: deixa a
-# pipeline vermelha, visível antes da próxima promoção.
+# Healthcheck HTTP com retry depois do deploy (e depois da Liberação). SÓ LEITURA: só faz
+# GET na rota de saúde, nunca cria dado em ambiente real. Em produção, logo depois do deploy
+# (flags desligados) a Esteira só precisa de rollout e health; este mesmo job confirma o health.
+# Não desfaz o deploy: deixa a pipeline vermelha, visível antes da próxima promoção.
 #
 #   APP_URL           escopo de ambiente (mesma do deploy) — checa APP_URL + HEALTH_PATH
 #   HEALTH_PATH       default /healthz (nginx do Angular); API .NET: /health
@@ -15,6 +17,7 @@
   tags:
     - $RUNNER_TAG
   timeout: 10 minutes
+  interruptible: true
   variables:
     GIT_STRATEGY: none
     HEALTH_PATH: /healthz

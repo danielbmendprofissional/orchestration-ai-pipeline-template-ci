@@ -1,15 +1,23 @@
 # ============================================================
 # =                 TEMPLATE IMAGEM (REGISTRY)
 # ============================================================
-# Build once / deploy many. Um job, três modos, decididos pelo controlar-pipeline:
+# Artefato único: a imagem oficial nasce UMA vez, no processo `fluxo`, identificada pelo
+# SHA do commit (tag = SHA completo de 40 caracteres) e é imutável. O mesmo Artefato (por
+# digest) percorre qa, hml e produção. O merge na `main` NUNCA gera Artefato oficial.
 #
-#   build    tag (candidata), hotfix, minor   → docker build + push :$PIPELINE_TAG
-#   retag    tag final vinda de candidata      → :$PIPELINE_SOURCE_TAG ganha também :$PIPELINE_TAG
-#                                                (mesmo digest — nada é recompilado)
-#   resolve  promotion / rollback              → só confirma que :$PIPELINE_TAG existe
+# Um job, cinco modos, decididos pelo PIPELINE_PROCESS (controlar-pipeline):
 #
-# Em todos os modos o resultado é o digest de cada imagem (image.env, dotenv),
-# e é por digest — nunca por tag — que o deploy e o scan de imagem trabalham.
+#   efemera  main               → docker build local + sobe o container e confere que ficou de pé
+#                                 (health check efêmero). Sem push: nada vai pro registry.
+#   build    fluxo              → docker build + push :$PIPELINE_TAG (= SHA) — o Artefato oficial
+#   resolve  promocao/rollback  → só confirma que :$PIPELINE_TAG existe e pega o digest
+#   rotulo   rotulo             → :$PIPELINE_TAG ganha também :$PIPELINE_VERSION (X.Y.Z, sem "v")
+#                                 e o bot cria a tag git X.Y.Z no mesmo commit (mesmo digest)
+#   preview  preview            → docker build do front compilado em modo preview + push
+#                                 :preview-<fatia>-<sha7> (descartável; o job `registry-limpeza` apaga)
+#
+# Em todos os modos que usam o registry o resultado é o digest de cada imagem (image.env,
+# dotenv), e é por digest — nunca por tag — que o deploy e o scan de imagem trabalham.
 #
 # Imagens geradas ($CI_REGISTRY_IMAGE/<nome>):
 #   dotnet   um por item de DOTNET_APPS + "migrator" (se EF_PROJECT definido)
@@ -20,6 +28,12 @@
 #
 # Dockerfile: se existir docker/<nome>.Dockerfile no projeto, ele é usado (contexto =
 # raiz do repo, com publish/ disponível). Senão, o template gera um padrão.
+#
+# Health check efêmero (modo efemera):
+#   EPHEMERAL_HEALTH_PATH  se definida (ex: /health), o container precisa responder 2xx nela
+#                          em até EPHEMERAL_TIMEOUT segundos; vazia = só confere que o
+#                          container não saiu depois de EPHEMERAL_WAIT segundos
+#   EPHEMERAL_ENV          variáveis a mais pro container, no formato "-e A=1 -e B=2"
 #
 # Requer runner com privileged = true (docker:dind).
 .image:
@@ -38,6 +52,8 @@
     DOTNET_RUNTIME_DEPS_IMAGE: mcr.microsoft.com/dotnet/runtime-deps:10.0
     NGINX_IMAGE: nginxinc/nginx-unprivileged:1.31-alpine
     ANGULAR_APP_NAME: web
+    EPHEMERAL_WAIT: "15"
+    EPHEMERAL_TIMEOUT: "60"
   script:
     - |
       set -eu
@@ -47,19 +63,38 @@
         [ "$i" = "6" ] && { echo "[ERRO] docker:dind não respondeu — o runner precisa de privileged = true"; exit 1; }
         sleep 3
       done
-      echo "$CI_JOB_TOKEN" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+
+      # ------------------------------------------------------------
+      # Modo (decidido pelo processo)
+      # ------------------------------------------------------------
+      case "$PIPELINE_PROCESS" in
+        main) MODE=efemera ;;
+        fluxo) MODE=build ;;
+        promocao|rollback) MODE=resolve ;;
+        rotulo) MODE=rotulo ;;
+        preview) MODE=preview ;;
+        *) echo "[ERRO] processo '$PIPELINE_PROCESS' não gera nem resolve imagem"; exit 1 ;;
+      esac
+      if [ "$MODE" != "efemera" ]; then
+        echo "$CI_JOB_TOKEN" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+      fi
 
       # ------------------------------------------------------------
       # Lista de imagens deste projeto
       # ------------------------------------------------------------
       # "nome:tipo" — monorepo junta as duas tecnologias na mesma lista
       IMAGES=""
-      if [ "${BUILD_DOTNET:-false}" = "true" ]; then
-        for entry in $DOTNET_APPS; do IMAGES="$IMAGES ${entry%%=*}:dotnet"; done
-        if [ -n "${EF_PROJECT:-}" ]; then IMAGES="$IMAGES migrator:migrator"; fi
-      fi
-      if [ "${BUILD_ANGULAR:-false}" = "true" ]; then
-        IMAGES="$IMAGES $ANGULAR_APP_NAME:angular"
+      if [ "$MODE" = "preview" ]; then
+        # o preview é só o front compilado em modo preview
+        IMAGES="$ANGULAR_APP_NAME:angular"
+      else
+        if [ "${BUILD_DOTNET:-false}" = "true" ]; then
+          for entry in $DOTNET_APPS; do IMAGES="$IMAGES ${entry%%=*}:dotnet"; done
+          if [ -n "${EF_PROJECT:-}" ]; then IMAGES="$IMAGES migrator:migrator"; fi
+        fi
+        if [ "${BUILD_ANGULAR:-false}" = "true" ]; then
+          IMAGES="$IMAGES $ANGULAR_APP_NAME:angular"
+        fi
       fi
       if [ -z "$IMAGES" ]; then
         echo "[ERRO] Nenhuma imagem a gerar — BUILD_DOTNET/BUILD_ANGULAR não chegaram do definir-kind"
@@ -69,22 +104,12 @@
       # nginx/*.template do Angular: junto do projeto Angular (ANGULAR_WORKDIR) por padrão
       NGINX_DIR="${NGINX_CONF_DIR:-${ANGULAR_WORKDIR:+$ANGULAR_WORKDIR/}nginx}"
 
-      MODE=resolve
-      case "$PIPELINE_PROCESS" in
-        tag|hotfix|minor) MODE=build ;;
-        promotion)
-          case "${PIPELINE_TAG_KIND:-}:${PIPELINE_SOURCE_TAG:-}" in
-            final:v*) MODE=retag ;;
-          esac
-          ;;
-      esac
-
       echo "======================================"
       echo "= IMAGEM — modo: $MODE"
       echo "======================================"
       echo "[INFO] PIPELINE_PROCESS : $PIPELINE_PROCESS"
       echo "[INFO] PIPELINE_TAG     : $PIPELINE_TAG"
-      echo "[INFO] SOURCE_TAG       : ${PIPELINE_SOURCE_TAG:-}"
+      echo "[INFO] VERSÃO (rótulo)  : ${PIPELINE_VERSION:-}"
       echo "[INFO] Imagens          :$IMAGES"
 
       # ------------------------------------------------------------
@@ -105,6 +130,7 @@
             echo "COPY $NGINX_DIR/ /etc/nginx/templates/"
             # defaults das variáveis do nginx/*.template — o envsubst só troca variável definida
             echo "ENV APP_RUNTIME_CONFIG='{}' \\"
+            echo "    APP_FEATURES_JSON='{}' \\"
             echo "    CSP_SCRIPT_SRC=\"'self'\" \\"
             echo "    CSP_STYLE_SRC=\"'self' 'unsafe-inline'\" \\"
             echo "    CSP_FONT_SRC=\"'self'\" \\"
@@ -136,11 +162,80 @@
         fi
       }
 
+      DockerfileDe() {
+        name="$1"; kind="$2"
+        dockerfile="docker/$name.Dockerfile"
+        if [ -f "$dockerfile" ]; then
+          echo "[INFO] Dockerfile do projeto: $dockerfile" >&2
+        else
+          dockerfile=".ci-docker/$name.Dockerfile"
+          mkdir -p .ci-docker
+          GerarDockerfile "$name" "$kind" "$dockerfile"
+          echo "[INFO] Dockerfile padrão do template:" >&2
+          cat "$dockerfile" >&2
+        fi
+        echo "$dockerfile"
+      }
+
+      # ------------------------------------------------------------
+      # Rótulo: a tag git X.Y.Z (sem "v") no commit do Artefato, criada pelo bot
+      # ------------------------------------------------------------
+      CriarTagGit() {
+        apk add --no-cache curl >/dev/null
+        EXISTENTE=$(curl -sS -o tag.json -w '%{http_code}' -H "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+          "$CI_API_V4_URL/projects/$CI_PROJECT_ID/repository/tags/$PIPELINE_VERSION" || echo 000)
+        if [ "$EXISTENTE" = "200" ]; then
+          if grep -q "\"id\":\"$PIPELINE_TAG\"" tag.json; then
+            echo "[INFO] Tag git $PIPELINE_VERSION já aponta para $PIPELINE_TAG — nada a fazer"
+            return 0
+          fi
+          echo "[ERRO] A tag git $PIPELINE_VERSION já existe em OUTRO commit. Versão publicada nunca é reaproveitada."
+          exit 1
+        fi
+        HTTP=$(curl -sS -o tag.json -w '%{http_code}' -X POST -H "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+          "$CI_API_V4_URL/projects/$CI_PROJECT_ID/repository/tags?tag_name=$PIPELINE_VERSION&ref=$PIPELINE_TAG" || echo 000)
+        if [ "$HTTP" != "201" ]; then
+          echo "[ERRO] Não foi possível criar a tag git $PIPELINE_VERSION (HTTP $HTTP): $(cat tag.json)"
+          exit 1
+        fi
+        echo "[INFO] Tag git $PIPELINE_VERSION criada em $PIPELINE_TAG"
+      }
+
+      # ------------------------------------------------------------
+      # Health check efêmero: o container sobe e fica de pé
+      # ------------------------------------------------------------
+      HealthEfemero() {
+        local_name="$1"; local_image="$2"
+        cname="eph-$local_name-$CI_JOB_ID"
+        # shellcheck disable=SC2086
+        docker run -d --name "$cname" -p 18080:8080 ${EPHEMERAL_ENV:-} "$local_image" >/dev/null
+        trap 'docker logs "$cname" 2>&1 | tail -n 40; docker rm -f "$cname" >/dev/null 2>&1 || true' EXIT
+        if [ -n "${EPHEMERAL_HEALTH_PATH:-}" ]; then
+          apk add --no-cache curl >/dev/null
+          i=0; ok=false
+          while [ "$i" -lt "$EPHEMERAL_TIMEOUT" ]; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://docker:18080${EPHEMERAL_HEALTH_PATH}" || echo 000)
+            if [ "$code" -ge 200 ] && [ "$code" -lt 300 ]; then ok=true; break; fi
+            [ "$(docker inspect -f '{{.State.Running}}' "$cname")" = "true" ] || { echo "[ERRO] container $local_name saiu antes de responder"; exit 1; }
+            sleep 3; i=$((i + 3))
+          done
+          [ "$ok" = "true" ] || { echo "[ERRO] $local_name não respondeu 2xx em ${EPHEMERAL_HEALTH_PATH} em ${EPHEMERAL_TIMEOUT}s"; exit 1; }
+        else
+          sleep "$EPHEMERAL_WAIT"
+          [ "$(docker inspect -f '{{.State.Running}}' "$cname")" = "true" ] || { echo "[ERRO] container $local_name não ficou de pé ($EPHEMERAL_WAIT s)"; exit 1; }
+        fi
+        echo "[INFO] Health check efêmero OK: $local_name"
+        docker rm -f "$cname" >/dev/null 2>&1 || true
+        trap - EXIT
+      }
+
       # ------------------------------------------------------------
       # Execução
       # ------------------------------------------------------------
       : > image.env
       REFS=""
+      if [ "$MODE" = "rotulo" ]; then CriarTagGit; fi
+
       for item in $IMAGES; do
         name="${item%%:*}"
         kind="${item#*:}"
@@ -149,22 +244,23 @@
         echo "[INFO] $name → $repo"
 
         case "$MODE" in
-          build)
+          efemera)
             if [ ! -d "publish/$name" ]; then
               echo "[ERRO] publish/$name ausente — o artifact do build não chegou (confira o needs do job)"
               exit 1
             fi
-            dockerfile="docker/$name.Dockerfile"
-            if [ -f "$dockerfile" ]; then
-              echo "[INFO] Dockerfile do projeto: $dockerfile"
-            else
-              dockerfile=".ci-docker/$name.Dockerfile"
-              mkdir -p .ci-docker
-              GerarDockerfile "$name" "$kind" "$dockerfile"
-              echo "[INFO] Dockerfile padrão do template:"
-              cat "$dockerfile"
+            dockerfile=$(DockerfileDe "$name" "$kind")
+            docker build -f "$dockerfile" -t "efemera/$name:$CI_COMMIT_SHORT_SHA" .
+            # migrator é um bundle que roda e sai: não tem "ficar de pé"
+            if [ "$kind" != "migrator" ]; then HealthEfemero "$name" "efemera/$name:$CI_COMMIT_SHORT_SHA"; fi
+            continue
+            ;;
+          build|preview)
+            if [ ! -d "publish/$name" ]; then
+              echo "[ERRO] publish/$name ausente — o artifact do build não chegou (confira o needs do job)"
+              exit 1
             fi
-
+            dockerfile=$(DockerfileDe "$name" "$kind")
             docker build -f "$dockerfile" -t "$repo:$PIPELINE_TAG" \
               --label "org.opencontainers.image.source=$CI_PROJECT_URL" \
               --label "org.opencontainers.image.revision=$CI_COMMIT_SHA" \
@@ -172,15 +268,15 @@
               .
             docker push "$repo:$PIPELINE_TAG"
             ;;
-          retag)
-            echo "[INFO] $repo:$PIPELINE_SOURCE_TAG → $repo:$PIPELINE_TAG (sem rebuild)"
-            docker buildx imagetools create --tag "$repo:$PIPELINE_TAG" "$repo:$PIPELINE_SOURCE_TAG"
+          rotulo)
+            echo "[INFO] $repo:$PIPELINE_TAG → $repo:$PIPELINE_VERSION (sem rebuild)"
+            docker buildx imagetools create --tag "$repo:$PIPELINE_VERSION" "$repo:$PIPELINE_TAG"
             ;;
         esac
 
         if ! INSPECT=$(docker buildx imagetools inspect "$repo:$PIPELINE_TAG" 2>&1); then
           echo "[ERRO] Imagem $repo:$PIPELINE_TAG não encontrada no registry: $INSPECT"
-          echo "[ERRO] Promotion/rollback precisa de uma imagem já gerada pela tag — ela foi apagada do registry?"
+          echo "[ERRO] Promoção/rollback precisa de um Artefato já gerado pelo fluxo — ele foi apagado do registry?"
           exit 1
         fi
         digest=$(printf '%s\n' "$INSPECT" | awk '/^Digest:/ {print $2; exit}')

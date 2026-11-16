@@ -6,7 +6,7 @@
 #                 build (*.deps.json, lock files) pra enxergar a árvore resolvida.
 #                 Só vulnerabilidade — secret fica com o BetterLeaks e IaC com o Checkov.
 #   .trivy-image  CVEs da imagem gerada (SO base + runtime + app), por digest.
-#                 Roda em toda pipeline, inclusive promotion: CVE novo pode ter sido
+#                 Roda no fluxo e em toda promoção (hml, produção): CVE novo pode ter sido
 #                 publicado depois do build.
 #
 # A decisão de bloquear NÃO é daqui — os jobs sempre passam e o security-gate decide.

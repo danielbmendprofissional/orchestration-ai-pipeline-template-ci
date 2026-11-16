@@ -18,7 +18,7 @@
   timeout: 20 minutes
   interruptible: true
   variables:
-    OPENGREP_IMAGE: registry.gitlab.com/orchestration-ai/ai-pipeline/template-ci/opengrep:v2.0.0
+    OPENGREP_IMAGE: registry.gitlab.com/orchestration-ai/ai-pipeline/template-ci/opengrep:v3.0.0
     OPENGREP_RULESETS: "csharp typescript javascript html dockerfile generic"
   script:
     - |

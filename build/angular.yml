@@ -57,3 +57,18 @@
     expire_in: 7 days
     paths:
       - publish/
+
+# Preview estático da Fatia (ADR-0022, ADR-0025): o mesmo bundle, compilado no modo preview
+# (sessão falsa e dados falsos tipados pelo contrato do OpenAPI; sem API nem banco).
+# O projeto declara o script do package.json em PREVIEW_BUILD_COMMAND (default build:preview).
+.build-angular-preview:
+  extends: .build-angular
+  variables:
+    PREVIEW_BUILD_COMMAND: build:preview
+  before_script:
+    - export BUILD_COMMAND="$PREVIEW_BUILD_COMMAND"
+  artifacts:
+    name: "build-angular-preview-$PIPELINE_TAG"
+    expire_in: 1 day
+    paths:
+      - publish/

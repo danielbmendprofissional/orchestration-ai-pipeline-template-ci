@@ -29,6 +29,12 @@ spec:
           image: api
           ports:
             - containerPort: 8080
+          # Estado dos feature flags do Ambiente (Features__<Fatia>=true|false), escrito só pela Esteira.
+          # optional: flag ausente conta como desligado, no código. O .NET lê no start: mudar flag reinicia o pod.
+          envFrom:
+            - configMapRef:
+                name: meu-projeto-features
+                optional: true
           env:
             - name: ConnectionStrings__Default
               valueFrom:

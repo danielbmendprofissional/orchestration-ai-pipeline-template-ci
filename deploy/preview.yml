@@ -1,0 +1,173 @@
+# ============================================================
+# =               TEMPLATE PREVIEW ESTÁTICO (FRONT)
+# ============================================================
+# Review leve (ADR-0022, ADR-0025): o botão "Abrir review" da Esteira dispara o processo
+# `preview` sobre a branch feature/* da Fatia. O front é compilado em modo preview (sessão
+# falsa e dados falsos tipados pelo contrato do OpenAPI) e servido por um nginx mínimo no
+# cluster `esteira-nao-prod`, namespace `preview`: sem API, sem banco.
+#
+#   preview-deploy    Deployment + Service + Ingress por Fatia, nome preview-<fatia>
+#   preview-destroy   apaga o preview da Fatia (merge ou MR fechada pela reprovação)
+#                     e, no processo `limpeza` (schedule diário), os vencidos
+#   registry-limpeza  apaga do registry as tags descartáveis (preview-*) vencidas
+#
+#   PREVIEW_FATIA     código da Fatia em minúsculo (b2)
+#   PREVIEW_KUBE_CONTEXT, PREVIEW_NAMESPACE (default preview), PREVIEW_DOMAIN
+#                     contexto do agent para `esteira-nao-prod`, namespace e domínio base
+#                     (host: <fatia>.<PREVIEW_DOMAIN>)
+#   PREVIEW_TTL_DIAS  validade (default 7); PREVIEW_MAX (default 5): acima disso o deploy recusa
+#
+# O GitLab não destrói sozinho: a destruição é script nosso (este arquivo).
+.preview-deploy:
+  stage: deploy
+  image:
+    name: alpine/k8s:1.37.1
+    entrypoint: [""]
+  tags:
+    - $RUNNER_TAG
+  timeout: 15 minutes
+  resource_group: preview-$PREVIEW_FATIA
+  variables:
+    PREVIEW_NAMESPACE: preview
+    PREVIEW_TTL_DIAS: "7"
+    PREVIEW_MAX: "5"
+  script:
+    - |
+      set -eu
+      [ -n "${PREVIEW_KUBE_CONTEXT:-}" ] || { echo "[ERRO] PREVIEW_KUBE_CONTEXT não definido (contexto do agent do cluster esteira-nao-prod)"; exit 1; }
+      [ -n "${PREVIEW_DOMAIN:-}" ] || { echo "[ERRO] PREVIEW_DOMAIN não definido"; exit 1; }
+      [ -n "${IMAGE_REFS:-}" ] || { echo "[ERRO] IMAGE_REFS ausente — o dotenv do job de imagem não chegou"; exit 1; }
+      kubectl config use-context "$PREVIEW_KUBE_CONTEXT"
+      NS="$PREVIEW_NAMESPACE"
+      NAME="preview-$PREVIEW_FATIA"
+      IMAGE="${IMAGE_REFS#*=}"
+      HOST="$PREVIEW_FATIA.$PREVIEW_DOMAIN"
+      # aritmética em segundos: o date do busybox não entende "+7 days"
+      EXPIRA=$(date -u -d "@$(( $(date +%s) + PREVIEW_TTL_DIAS * 86400 ))" +%Y-%m-%dT%H:%M:%SZ)
+
+      # limite de previews simultâneos (a Fatia que já tem preview não conta: ela é atualizada)
+      ATUAIS=$(kubectl -n "$NS" get deployment -l esteira/tipo=preview -o name 2>/dev/null | grep -vx "deployment.apps/$NAME" | wc -l)
+      if [ "$ATUAIS" -ge "$PREVIEW_MAX" ]; then
+        echo "[ERRO] Já existem $ATUAIS previews (máximo $PREVIEW_MAX). Feche um (preview-destroy) antes de abrir outro"
+        exit 1
+      fi
+
+      kubectl -n "$NS" apply -f - <<YAML
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: $NAME
+        labels: {esteira/tipo: preview, esteira/fatia: "$PREVIEW_FATIA", esteira/expira-em: "$(echo "$EXPIRA" | tr ':' '-')"}
+      spec:
+        replicas: 1
+        selector: {matchLabels: {app.kubernetes.io/name: $NAME}}
+        template:
+          metadata:
+            labels: {app.kubernetes.io/name: $NAME, esteira/tipo: preview, esteira/fatia: "$PREVIEW_FATIA"}
+          spec:
+            automountServiceAccountToken: false
+            imagePullSecrets: [{name: gitlab-registry}]
+            securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+            containers:
+              - name: web
+                image: $IMAGE
+                ports: [{containerPort: 8080}]
+                readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5}
+                resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+                securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: false, capabilities: {drop: ["ALL"]}}
+      ---
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: $NAME
+        labels: {esteira/tipo: preview, esteira/fatia: "$PREVIEW_FATIA"}
+      spec:
+        selector: {app.kubernetes.io/name: $NAME}
+        ports: [{port: 80, targetPort: 8080}]
+      ---
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: $NAME
+        labels: {esteira/tipo: preview, esteira/fatia: "$PREVIEW_FATIA"}
+      spec:
+        rules:
+          - host: $HOST
+            http:
+              paths:
+                - {path: /, pathType: Prefix, backend: {service: {name: $NAME, port: {number: 80}}}}
+      YAML
+
+      kubectl -n "$NS" rollout status "deployment/$NAME" --timeout=3m
+      echo "[INFO] Preview da Fatia $PREVIEW_FATIA no ar: http://$HOST (expira em $EXPIRA)"
+      echo "PREVIEW_URL=http://$HOST" > preview.env
+  artifacts:
+    reports:
+      dotenv: preview.env
+
+# Destrói o preview de uma Fatia (processo `preview-destroy`) ou os vencidos (processo `limpeza`).
+.preview-destroy:
+  stage: deploy
+  image:
+    name: alpine/k8s:1.37.1
+    entrypoint: [""]
+  tags:
+    - $RUNNER_TAG
+  timeout: 10 minutes
+  variables:
+    PREVIEW_NAMESPACE: preview
+    GIT_STRATEGY: none
+  script:
+    - |
+      set -eu
+      [ -n "${PREVIEW_KUBE_CONTEXT:-}" ] || { echo "[ERRO] PREVIEW_KUBE_CONTEXT não definido"; exit 1; }
+      kubectl config use-context "$PREVIEW_KUBE_CONTEXT"
+      NS="$PREVIEW_NAMESPACE"
+
+      if [ "$PIPELINE_PROCESS" = "preview-destroy" ]; then
+        echo "[INFO] Destruindo o preview da Fatia $PREVIEW_FATIA"
+        kubectl -n "$NS" delete deployment,service,ingress -l "esteira/tipo=preview,esteira/fatia=$PREVIEW_FATIA" --ignore-not-found
+        # review com app real (só risco alto): o namespace review-<fatia> também some
+        kubectl delete namespace "review-$PREVIEW_FATIA" --ignore-not-found --wait=false || true
+        exit 0
+      fi
+
+      # limpeza: apaga o que passou do prazo (esteira/expira-em, com ':' trocado por '-')
+      AGORA=$(date -u +%Y-%m-%dT%H-%M-%SZ)
+      for dep in $(kubectl -n "$NS" get deployment -l esteira/tipo=preview -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.labels.esteira/expira-em}{"\n"}{end}'); do
+        nome="${dep%%=*}"; expira="${dep#*=}"
+        if [ -n "$expira" ] && [ "$expira" \< "$AGORA" ]; then
+          fatia="${nome#preview-}"
+          echo "[INFO] Preview vencido: $nome (expirou em $expira)"
+          kubectl -n "$NS" delete deployment,service,ingress -l "esteira/tipo=preview,esteira/fatia=$fatia" --ignore-not-found
+        fi
+      done
+
+# Tags descartáveis do registry (preview-<fatia>-<sha7>) com mais de PREVIEW_TTL_DIAS dias.
+# O Artefato oficial (tag = SHA de 40 caracteres) e as versões X.Y.Z NUNCA são apagados aqui.
+# A retenção do Artefato oficial (últimas 5 versões por Projeto) é decidida pela Esteira.
+.registry-limpeza:
+  stage: deploy
+  image: alpine:3.22
+  tags:
+    - $RUNNER_TAG
+  timeout: 10 minutes
+  variables:
+    GIT_STRATEGY: none
+    PREVIEW_TTL_DIAS: "7"
+  script:
+    - |
+      set -eu
+      [ -n "${GITLAB_TOKEN:-}" ] || { echo "[ERRO] GITLAB_TOKEN (bot) não definido — sem ele não há como apagar tags do registry"; exit 1; }
+      # coreutils: o date do busybox não lê timestamp ISO com fração e fuso
+      apk add --no-cache curl jq coreutils >/dev/null
+      API="$CI_API_V4_URL/projects/$CI_PROJECT_ID"
+      LIMITE=$(( $(date +%s) - PREVIEW_TTL_DIAS * 86400 ))
+      for repo in $(curl -sS -H "PRIVATE-TOKEN: $GITLAB_TOKEN" "$API/registry/repositories" | jq -r '.[].id'); do
+        for tag in $(curl -sS -H "PRIVATE-TOKEN: $GITLAB_TOKEN" "$API/registry/repositories/$repo/tags?per_page=100" | jq -r '.[] | select(.name | test("^preview-")) | .name'); do
+          criado=$(curl -sS -H "PRIVATE-TOKEN: $GITLAB_TOKEN" "$API/registry/repositories/$repo/tags/$tag" | jq -r '.created_at')
+          [ -n "$criado" ] && [ "$(date -u -d "$criado" +%s)" -lt "$LIMITE" ] || continue
+          echo "[INFO] Apagando tag descartável $tag (criada em $criado)"
+          curl -sS -X DELETE -H "PRIVATE-TOKEN: $GITLAB_TOKEN" "$API/registry/repositories/$repo/tags/$tag" >/dev/null
+        done
+      done
