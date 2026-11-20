@@ -4,7 +4,7 @@
 # Opt-in (FECHAR_FATIA_ENABLED: "true"), só em push na main (= o merge de uma MR de fatia, feito pelo bot).
 # Nenhuma IA roda aqui. O job:
 #   1. acha as MRs mergeadas que contêm o commit do push e delas tira o código da fatia
-#      (branch feature/b2-<slug> ou título "B2 — …");
+#      (título "B2 — …" ou, sem ele, branch feature/b2-<slug>; Fatia de limpeza: "B2-L — …" / feature/b2-l-<slug>);
 #   2. confere, em cada repositório de SLICE_REPOS, se sobrou MR aberta da fatia pra main — sobrou,
 #      espera o merge dela (esse job roda de novo no push seguinte). Numa Fatia `api + frontend` isso
 #      faz o `fechar-fatia` esperar a ÚLTIMA MR; por isso a MR nunca usa `Closes` nessas Fatias;
@@ -48,10 +48,13 @@
         return r.status === 204 ? null : r.json();
       };
 
-      // código da fatia: letras+número, com sufixo opcional de uma letra (B2, E1a). Canônico: B2, E1a.
-      const canon = (c) => { const m = c.match(/^([A-Za-z]+\d+)([A-Za-z]?)$/); return m ? m[1].toUpperCase() + m[2].toLowerCase() : c; };
+      // código da fatia: letras+número, sufixo opcional de uma letra e, na Fatia de limpeza, "-L"
+      // (B2, E1a, B2-L; ADR-0025). Canônico: B2, E1a, B2-L.
+      const canon = (c) => { const m = c.match(/^([A-Za-z]+\d+)([A-Za-z]?)(-[Ll])?$/); return m ? m[1].toUpperCase() + m[2].toLowerCase() + (m[3] ? '-L' : '') : c; };
+      // o TÍTULO da MR ("B2-L — …") manda; a branch (feature/b2-l-<slug>) só entra se o título não trouxer o código.
+      // Sem isso, "feature/b2-l-…" seria lida como B2 e a issue de limpeza nunca fecharia.
       const codeOf = (mr) =>
-        canon(mr.source_branch.match(/^feature\/([a-z]+\d+[a-z]?)-/)?.[1] ?? mr.title.match(/^([A-Z]+\d+[a-z]?) — /)?.[1] ?? '');
+        canon(mr.title.match(/^([A-Z]+\d+[a-z]?(?:-L)?) — /)?.[1] ?? mr.source_branch.match(/^feature\/([a-z]+\d+[a-z]?(?:-l)?)-/)?.[1] ?? '');
 
       const doPush = await call('GET', `/projects/${env.CI_PROJECT_ID}/repository/commits/${env.CI_COMMIT_SHA}/merge_requests`);
       const codes = [...new Set(doPush.filter((m) => m.target_branch === env.CI_DEFAULT_BRANCH && m.state === 'merged').map(codeOf).filter(Boolean))];
@@ -59,8 +62,7 @@
 
       const W = enc(env.WORKSPACE_PROJECT);
       for (const code of codes) {
-        const low = code.toLowerCase();
-        const dela = (m) => m.source_branch.startsWith(`feature/${low}-`) || m.title.startsWith(`${code} — `);
+        const dela = (m) => codeOf(m) === code;
         let abertas = 0;
         const mergeadas = [];
         for (const repo of env.SLICE_REPOS.split(/\s+/).filter(Boolean)) {

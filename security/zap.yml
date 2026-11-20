@@ -10,13 +10,14 @@
 #                                                (depois da Liberação) só ALERTA — nunca reverte sozinho
 #     none     review, main, rollback            nenhum DAST
 #
-# Varredura ativa nunca em hml nem em produção. O ZAP só alcança o namespace alvo (NetworkPolicy do cluster).
+# Varredura ativa nunca em hml nem em produção. O ZAP roda no runner, FORA do cluster, e só alcança o que a
+# APP_URL (Ingress) aponta: o alcance dele é o alvo (-t), não uma NetworkPolicy (ADR-0025).
 #
 # Roda DEPOIS do deploy, então não impede aquele deploy: deixa a pipeline vermelha
 # (dast-gate), visível antes de alguém aprovar a próxima promoção.
 #
 # APP_URL: variável do GitLab com escopo de ambiente — URL pública do ambiente.
-# ZAP_IMAGE: imagem pública fixada por versão (pinar também o digest ao publicar uma versão do template).
+# ZAP_IMAGE: imagem pública fixada por versão e digest (índice multi-arquitetura, conferido em 2026-11-20). Ao subir a versão, trocar os dois juntos.
 .zap-scan:
   stage: verify
   image:
@@ -27,7 +28,7 @@
   timeout: 45 minutes
   interruptible: true
   variables:
-    ZAP_IMAGE: zaproxy/zap-stable:2.17.0
+    ZAP_IMAGE: zaproxy/zap-stable:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af
     GIT_STRATEGY: none
   script:
     - |

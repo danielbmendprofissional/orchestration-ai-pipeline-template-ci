@@ -215,5 +215,5 @@ docs/          pipeline trunk-based e contrato v2 com a Esteira
 1. **Servidor do contrato v2** na `esteira-api`: o template já implementa o cliente (`esteira-abrir`), falta o endpoint (specs `E*` da Esteira). Enquanto isso, os repositórios da própria Esteira usam `ESTEIRA_FALLBACK=true`.
 2. **report-api / `esteira-gate` / `esteira-resultado`**: o gate já gera `consolidated.json`; falta o envio das Análises à Esteira (ADR-0008).
 3. **Primeiro teste ponta a ponta no GitLab real**: o controlador e os scripts foram validados localmente (sintaxe YAML, `bash -n` e o controlador contra ambientes simulados); o encadeamento de pipelines (trigger, ref `fluxo/<id>`, dotenv entre jobs, `id_token`, variáveis com escopo de ambiente, agent), o health check efêmero e o preview ainda não rodaram no gitlab.com.
-4. **ZAP contra k3d local**: o runner precisa resolver a `APP_URL` do ambiente (DNS/hosts do container do runner), e a NetworkPolicy deve liberar o ZAP só para o namespace alvo.
+4. **ZAP contra k3d local**: o runner precisa resolver a `APP_URL` do ambiente (DNS/hosts do container do runner). O ZAP roda no runner, fora do cluster, e alcança só o que a `APP_URL` aponta; a NetworkPolicy (`ai-ops`, `manifests/networkpolicy-isolamento.yaml`) isola os namespaces entre si e não faz parte do alcance do ZAP.
 5. **Digest do ZAP** (`ZAP_IMAGE`): pinar ao publicar a v3.0.0.

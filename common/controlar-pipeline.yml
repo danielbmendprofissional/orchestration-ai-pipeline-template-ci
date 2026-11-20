@@ -151,13 +151,13 @@
           ;;
         preview)
           Exige PREVIEW_FATIA
-          printf '%s' "$PREVIEW_FATIA" | grep -Eq '^[a-z]+[0-9]+[a-z]?$' || Erro "PREVIEW_FATIA '$PREVIEW_FATIA' inválida (ex.: b2, em minúsculo)"
+          printf '%s' "$PREVIEW_FATIA" | grep -Eq '^[a-z]+[0-9]+[a-z]?(-l)?$' || Erro "PREVIEW_FATIA '$PREVIEW_FATIA' inválida (ex.: b2, ou b2-l na Fatia de limpeza; em minúsculo)"
           case "${CI_COMMIT_BRANCH:-}" in feature/*) ;; *) Erro "o preview roda sobre a branch feature/* da Fatia, não '${CI_COMMIT_BRANCH:-?}'" ;; esac
           TAG="preview-${PREVIEW_FATIA}-$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-7)"
           ;;
         preview-destroy)
           Exige PREVIEW_FATIA
-          printf '%s' "$PREVIEW_FATIA" | grep -Eq '^[a-z]+[0-9]+[a-z]?$' || Erro "PREVIEW_FATIA '$PREVIEW_FATIA' inválida (ex.: b2, em minúsculo)"
+          printf '%s' "$PREVIEW_FATIA" | grep -Eq '^[a-z]+[0-9]+[a-z]?(-l)?$' || Erro "PREVIEW_FATIA '$PREVIEW_FATIA' inválida (ex.: b2, ou b2-l na Fatia de limpeza; em minúsculo)"
           ;;
         limpeza) ;;
       esac
