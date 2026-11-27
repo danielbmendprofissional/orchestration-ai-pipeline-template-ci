@@ -14,9 +14,10 @@
 #   preview-destroy / limpeza   apaga previews e tags descartáveis
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
-    ref: v3.0.0
+    ref: v1.0.0
     file:
       - /common/rules.yml
+      - /common/nginx.yml
       - /build/dotnet.yml
       - /build/angular.yml
       - /test/dotnet.yml

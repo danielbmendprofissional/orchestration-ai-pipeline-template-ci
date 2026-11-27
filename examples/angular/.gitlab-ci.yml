@@ -1,12 +1,12 @@
 # Exemplo: front Angular servido por nginx (nginx-unprivileged) no Kubernetes.
 # Estrutura esperada no repositório:
 #   package.json / package-lock.json / angular.json
-#   nginx/app.conf.template + nginx/security-headers.inc.template  (copiar de examples/angular/nginx)
+#   nginx/ajustes.conf  (OPCIONAL — sem ele vale o nginx padrão do template; modelo em examples/angular/nginx)
 #   deploy/k8s/base + deploy/k8s/overlays/<qa|hml|production>   (não existe overlay dev: ambiente não é branch)
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     file: /ci-template.yml
-    ref: v3.0.0
+    ref: v1.0.0
 
 variables:
   APP_TECHNOLOGY: angular

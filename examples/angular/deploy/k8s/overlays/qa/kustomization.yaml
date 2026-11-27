@@ -9,4 +9,4 @@ configMapGenerator:
   - name: web-config
     literals:
       - APP_RUNTIME_CONFIG={"apiUrl":"https://api.qa.meu-projeto.dev"}
-      - CSP_CONNECT_SRC='self' https://api.qa.meu-projeto.dev
+      - CSP_EXTRA_CONNECT_SRC=https://api.qa.meu-projeto.dev

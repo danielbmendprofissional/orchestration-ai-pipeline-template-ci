@@ -1,6 +1,6 @@
 # "image: web" é placeholder: o deploy do template troca pelo digest.
 # Configuração por ambiente entra pelo ConfigMap web-config (overlay):
-# APP_RUNTIME_CONFIG vira o /config.json, CSP_* montam o Content-Security-Policy.
+# APP_RUNTIME_CONFIG vira o /config.json; CSP_EXTRA_<DIRETIVA> soma origens à CSP padrão; CSP_HEADER=Content-Security-Policy-Report-Only só reporta.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

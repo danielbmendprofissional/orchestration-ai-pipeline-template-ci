@@ -2,7 +2,7 @@
 
 Template de CI/CD do GitLab para os projetos do **orquestracao-ai**: **.NET 10** e **Angular**, tudo em **container**, publicado em **Kubernetes** (k3s/k3d) via **GitLab Agent**, com imagens no **Container Registry do GitLab**.
 
-Este README é o estado atual do template (não histórico). Ao mudar algo, atualize aqui. **v3** = modelo trunk-based (ADRs 0018 a 0025 da Esteira); a v2 (`dev → qa → hml → main` com tags `rcN`) não existe mais nesta linha.
+Este README é o estado atual do template (não histórico). Ao mudar algo, atualize aqui. Modelo **trunk-based** (ADRs 0018 a 0025 da Esteira); versão atual `v1.0.0`.
 
 ```
 ci-template (pai)                          ci-execucao (filho) — os jobs dependem do PIPELINE_PROCESS
@@ -30,7 +30,7 @@ ci-template (pai)                          ci-execucao (filho) — os jobs depen
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     file: /ci-template.yml
-    ref: v3.0.0          # sempre uma tag, nunca main
+    ref: v1.0.0          # sempre uma tag, nunca main
 
 variables:
   APP_TECHNOLOGY: dotnet # angular, ou "dotnet angular" (monorepo)
@@ -38,8 +38,6 @@ variables:
 ```
 
 O projeto não define `workflow:` — o template já roda só: push em `main`, `feature/*` e `hotfix/*` (CI), trigger do bot da Esteira e schedule de limpeza. Tag nunca dispara pipeline por push.
-
-**Migrar um repositório da v2 para a v3:** troque o `ref` do `include` para `v3.0.0`, remova as variáveis `DEV_REAL_BRANCH`, `QA_REAL_BRANCH`, `HOMOLOG_REAL_BRANCH` e `MASTER_REAL_BRANCH`, defina `ESTEIRA_URL` e apague as branches `dev`, `qa` e `hml` (roteiro completo na seção 8 de `ai-pipeline/esteira/pendencias-orchestration-ai.md`). Repositório que ainda não migrou continua fixado na v2 e não é afetado.
 
 ### Padrão: projeto em workspace (um repositório por tecnologia)
 
@@ -79,7 +77,61 @@ GitLab: grupo valuto/                   Local: valuto/        ← clone do valut
 | `PREVIEW_BUILD_COMMAND` | default `build:preview` | Script que compila o front em modo preview (sessão falsa e dados falsos, sem API) |
 | `NODE_IMAGE` / `NGINX_IMAGE` | default | `node:24-alpine` / `nginxinc/nginx-unprivileged:1.31-alpine` |
 
-O projeto precisa de `nginx/app.conf.template` e `nginx/security-headers.inc.template` — copie de [examples/angular/nginx](examples/angular/nginx). Hardening de path traversal, headers de segurança num arquivo só, CSP por variável de ambiente, `/healthz`, `/config.json` (configuração em runtime) e `/features.json` (estado dos flags do Ambiente; `{}` = tudo desligado). A mesma imagem serve todo ambiente. Com `inlineCritical` ligado o Angular injeta um `onload` inline que o CSP bloqueia — desligue em `angular.json` (comentário no arquivo).
+O projeto **não precisa de arquivo de nginx**: o template gera a configuração e a CSP no build da imagem. Só se precisar ajustar algo cria `nginx/ajustes.conf` (na raiz de `ANGULAR_WORKDIR`, ou em `NGINX_CONF_DIR`) — veja [Nginx do Angular](#nginx-do-angular). A mesma imagem serve todo ambiente. Com `inlineCritical` ligado o Angular injeta um `onload` inline que o CSP bloqueia — desligue em `angular.json`: `"optimization": { "styles": { "inlineCritical": false } }`.
+
+#### Nginx do Angular
+
+O padrão (texto de cada seção) está em [common/nginx.yml](common/nginx.yml) — única fonte; este README só descreve. O log do job `image` imprime a configuração final gerada. Inclui: hardening de path traversal, headers de segurança e CSP num arquivo só (`security-headers.inc`, repetido em cada `location`), `/healthz`, `/config.json` (configuração em runtime), `/features.json` (flags do Ambiente; `{}` = tudo desligado), cache, gzip e `/csp-report`.
+
+**Ajustes** (`nginx/ajustes.conf`) — blocos que **substituem a seção inteira** do padrão, ou **somam** (`#@extra`):
+
+```
+#@section body-size
+    client_max_body_size 200M;
+#@end
+
+#@section csp-extra-img-src
+    https://cdn.exemplo.com
+#@end
+
+#@extra
+    location ^~ /api/ {
+        proxy_pass https://backend.exemplo.com;
+        include /etc/nginx/conf.d/security-headers.inc;
+    }
+#@end
+```
+
+Regras: fora dos blocos só comentário `#` e linha em branco; nome de seção exato; `#@extra` no máximo uma vez (entra no `server`, depois de `healthz`/`runtime-config` e antes de `spa-routing`); marcador `#@...` desconhecido, seção repetida, bloco sem `#@end` e `#@section extra` falham o job com a linha do erro.
+
+| Seção | Onde entra | Padrão |
+|---|---|---|
+| `http-level` | fora do `server` | `map` do caminho cru (`$raw_path`), `log_format csp`, receptor interno do `/csp-report` (loopback:8081) |
+| `server-base` | início do `server` | `listen 8080`, `root`, `index`, `server_tokens off` |
+| `body-size` | `server` | `client_max_body_size 50M` |
+| `hardening-uri` | `server` | 400 para null byte, `//` e `:`, `..`, codificações (`%2e`, `%5c`, overlong, `%uXXXX`) e alvos de LFI — **só no caminho**, a query não é testada |
+| `hardening-locations` | `server` | 404 para ocultos, extensões de script/config, `/WEB-INF`, `/META-INF` |
+| `healthz` · `runtime-config` | `server` | `/healthz`, `/config.json`, `/features.json` |
+| `extra` | `server` | vazio (`#@extra`) |
+| `spa-routing` · `index-cache` · `static-cache` | `server` | `try_files` no `index.html`; `index.html` sem cache; estáticos com hash `immutable` por 1 ano |
+| `csp-report` | `server` | `/csp-report` (POST) registra o relatório no stdout; `favicon.ico`/`robots.txt` sem log |
+| `gzip` | `server` | compressão |
+| `security-headers` | `security-headers.inc` | X-Frame-Options, nosniff, Referrer-Policy, HSTS, Permissions-Policy |
+| `csp` | `security-headers.inc` | CSP mínima (`script-src 'self'`, sem `unsafe-inline` em script) |
+| `csp-extra-<diretiva>` | dentro da `csp` | **soma** origens à diretiva: `script-src`, `style-src`, `font-src`, `img-src`, `connect-src`, `frame-src`, `media-src`. Sem `;`, `"`, `$` nem `\` |
+
+Substituir `hardening-uri`/`hardening-locations`/`security-headers` remove as proteções que você não repetir. Ao substituir `csp`, os `csp-extra-*` do arquivo são ignorados (o job avisa); para manter os somatórios, repita os tokens `@CSP_PROJETO_<DIRETIVA>@` e `${CSP_EXTRA_<DIRETIVA>}` do padrão.
+
+**CSP — onde colocar uma origem nova**
+- Vale em **todo ambiente** → `#@section csp-extra-<diretiva>` no `ajustes.conf` (vai na imagem).
+- Muda **por ambiente** (ex.: URL da API) → variável `CSP_EXTRA_<DIRETIVA>` no ConfigMap do overlay (`CSP_EXTRA_CONNECT_SRC=https://api.qa.exemplo.com`). Os dois somam.
+- **Descobrir o que falta sem quebrar a tela:** `CSP_HEADER=Content-Security-Policy-Report-Only` no ConfigMap — o navegador só reporta. Os relatórios saem como JSON no log do container (`kubectl logs deploy/web | grep csp_report`), com `violated-directive` e `blocked-uri`. Depois de ajustar os extras, volte ao valor padrão `Content-Security-Policy`.
+
+**Cuidados**
+- `add_header` num `location` descarta os do `server`: em `location` novo (no `#@extra`), repita `include /etc/nginx/conf.d/security-headers.inc;`.
+- `location` com regex (`hardening-locations`, `static-cache`) ganha de `location /api/` comum; use `location ^~ /api/`.
+- Em string entre aspas do nginx, `\\` vira `\` — escreva regex com um `\` só (`"\.\."`).
+- TLS e redirect HTTP→HTTPS ficam no Ingress; o container só serve HTTP na 8080.
 
 ### Variáveis por ambiente (escopo de ambiente no GitLab)
 
@@ -189,16 +241,16 @@ O processo `preview` (botão "Abrir review" da Esteira) compila o front em modo 
 
 ## Publicar uma versão do template
 
-1. Trocar a versão em **todas** as referências: `ref: vX.Y.Z` nos `include` e o default de `SECURITY_SCANNER_IMAGE`/`OPENGREP_IMAGE` (`grep -rn "v3.0.0" --include=*.yml .`).
+1. Trocar a versão em **todas** as referências: `ref: vX.Y.Z` nos `include` e o default de `SECURITY_SCANNER_IMAGE`/`OPENGREP_IMAGE` (`grep -rn "v1.0.0" --include=*.yml .`).
 2. Commit em `main`, tag `vX.Y.Z` (o template mantém o "v"; o "sem v" é das versões das **aplicações**), push da tag.
 3. O pipeline do próprio repo (`.gitlab-ci.yml`) confere que as referências batem com a tag e publica `security-scanner` e `opengrep` no registry.
-4. Projetos atualizam o `ref` quando decidirem. A v3 só existe depois de a tag `v3.0.0` ser criada.
+4. Projetos atualizam o `ref` quando decidirem. A `v1.0.0` só existe depois de a tag ser criada.
 
 ## Estrutura
 
 ```
 ci-template.yml / ci-execucao.yml   pai e filho
-common/        controlar-pipeline (decide o processo, autoriza com a Esteira + definir-kind), rules
+common/        controlar-pipeline (decide o processo, autoriza com a Esteira + definir-kind), rules, nginx (padrão do front em seções)
 review/        gate de code review em feature/* e hotfix/* e fechamento da fatia no merge na main (opt-in)
 build/ test/   .NET e Angular (+ build do preview)
 image/         efemera/build/resolve/rotulo/preview no registry
@@ -216,4 +268,4 @@ docs/          pipeline trunk-based e contrato v2 com a Esteira
 2. **report-api / `esteira-gate` / `esteira-resultado`**: o gate já gera `consolidated.json`; falta o envio das Análises à Esteira (ADR-0008).
 3. **Primeiro teste ponta a ponta no GitLab real**: o controlador e os scripts foram validados localmente (sintaxe YAML, `bash -n` e o controlador contra ambientes simulados); o encadeamento de pipelines (trigger, ref `fluxo/<id>`, dotenv entre jobs, `id_token`, variáveis com escopo de ambiente, agent), o health check efêmero e o preview ainda não rodaram no gitlab.com.
 4. **ZAP contra k3d local**: o runner precisa resolver a `APP_URL` do ambiente (DNS/hosts do container do runner). O ZAP roda no runner, fora do cluster, e alcança só o que a `APP_URL` aponta; a NetworkPolicy (`ai-ops`, `manifests/networkpolicy-isolamento.yaml`) isola os namespaces entre si e não faz parte do alcance do ZAP.
-5. **Digest do ZAP** (`ZAP_IMAGE`): pinar ao publicar a v3.0.0.
+5. **Digest do ZAP** (`ZAP_IMAGE`): pinar ao publicar a v1.0.0.

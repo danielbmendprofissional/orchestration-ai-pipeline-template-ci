@@ -24,7 +24,7 @@
     - $RUNNER_TAG
   timeout: 10 minutes
   variables:
-    SECURITY_SCANNER_IMAGE: registry.gitlab.com/orchestration-ai/ai-pipeline/template-ci/security-scanner:v3.0.0
+    SECURITY_SCANNER_IMAGE: registry.gitlab.com/orchestration-ai/ai-pipeline/template-ci/security-scanner:v1.0.0
     SECURITY_FAIL_ON: "CRITICAL,HIGH"
     SECURITY_IGNORE_FILE: .security-ignore
   # 3 = gate reprovado em modo aviso (CI de MR, DAST em produção): job fica laranja, pipeline segue.

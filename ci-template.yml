@@ -10,7 +10,7 @@
 # push só roda CI. Ver README e docs/pipeline-trunk-based.md.
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
-    ref: v3.0.0
+    ref: v1.0.0
     file:
       - /common/controlar-pipeline.yml
       - /common/rules.yml
@@ -103,7 +103,7 @@ disparar-execucao:
     include:
       - project: orchestration-ai/ai-pipeline/template-ci
         file: /ci-execucao.yml
-        ref: v3.0.0
+        ref: v1.0.0
     strategy: depend
     forward:
       pipeline_variables: true

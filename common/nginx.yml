@@ -1,0 +1,387 @@
+# ============================================================
+# =        NGINX DO ANGULAR — CONFIGURAÇÃO PADRÃO EM SEÇÕES
+# ============================================================
+# Fonte ÚNICA do texto padrão (o README só descreve as seções, não repete o texto).
+# O projeto não precisa de arquivo nenhum. Se precisar ajustar, cria
+# <ANGULAR_WORKDIR>/nginx/ajustes.conf com blocos #@section / #@extra / #@end.
+#
+# Roda dentro do job `image` (alpine/busybox, sem envsubst): só MONTA texto.
+# O envsubst que troca ${VARIAVEL} roda no START do container (imagem oficial do nginx),
+# por isso a mesma imagem serve qa/hml/produção:
+#   .ci-nginx/app.conf.template              → /etc/nginx/conf.d/app.conf
+#   .ci-nginx/security-headers.inc.template  → /etc/nginx/conf.d/security-headers.inc
+#
+# Uso (no mesmo shell do job):
+#   NginxPrepare "$CI_PROJECT_DIR/$NGINX_DIR/ajustes.conf"
+#   NginxRender ".ci-nginx"
+.nginx-lib:
+  script:
+    - |
+      # Seções dentro do `server`, na ordem em que são impressas.
+      NGINX_SERVER_SECTIONS="server-base body-size hardening-uri hardening-locations healthz runtime-config extra spa-routing index-cache static-cache csp-report gzip"
+      # Seções do security-headers.inc (incluído no server e em cada location com add_header).
+      NGINX_INC_SECTIONS="security-headers csp"
+      # Diretivas da CSP que aceitam csp-extra-<diretiva> (valores a SOMAR ao padrão).
+      NGINX_CSP_DIRECTIVES="script-src style-src font-src img-src connect-src frame-src media-src"
+      NGINX_CSP_EXTRA_NAMES=$(for d in $NGINX_CSP_DIRECTIVES; do printf 'csp-extra-%s ' "$d"; done)
+      NGINX_SECTION_NAMES="http-level $NGINX_SERVER_SECTIONS $NGINX_INC_SECTIONS $NGINX_CSP_EXTRA_NAMES"
+
+      NginxWriteDefaults() {
+        local dir="$1"
+        mkdir -p "$dir"
+        cat > "$dir/http-level.conf" <<'NGINX_DEFAULT_EOF'
+      # Caminho cru da requisição (sem a query). Os testes de path traversal olham só o caminho:
+      # na query, ":" e "//" (ex.: ?returnUrl=https://...) e bytes UTF-8 legítimos não são ataque.
+      map $request_uri $raw_path {
+          ~^(?<p>[^?]*) $p;
+          default       "";
+      }
+
+      # Relatório de violação de CSP em uma linha de JSON no stdout (kubectl logs | grep csp).
+      # escape=json: o corpo vem do navegador (pode ser forjado) e entra como string, sem injetar linha.
+      log_format csp escape=json '{"time":"$time_iso8601","csp_report":"$request_body"}';
+      map $request_method $csp_log {
+          POST    1;
+          default 0;
+      }
+
+      # Receptor interno do /csp-report: só responde 204. O proxy_pass existe para o nginx ler
+      # o corpo (sem isso o $request_body fica vazio). Escuta só no loopback.
+      server {
+          listen 127.0.0.1:8081;
+          access_log off;
+          return 204;
+      }
+
+      NGINX_DEFAULT_EOF
+        cat > "$dir/server-base.conf" <<'NGINX_DEFAULT_EOF'
+          listen 8080;
+          server_name _;
+
+          root /usr/share/nginx/html;
+          index index.html;
+
+          server_tokens off;
+
+      NGINX_DEFAULT_EOF
+        cat > "$dir/body-size.conf" <<'NGINX_DEFAULT_EOF'
+          client_max_body_size 50M;
+
+      NGINX_DEFAULT_EOF
+        cat > "$dir/hardening-uri.conf" <<'NGINX_DEFAULT_EOF'
+          # =============================================================
+          # HARDENING CONTRA PATH TRAVERSAL (só o caminho, não a query)
+          # =============================================================
+
+          # 1. Truncamento / null byte
+          if ($raw_path ~* "(%00|\x00)") {
+              return 400;
+          }
+
+          # 2. Barras duplas ou dois-pontos no caminho
+          if ($raw_path ~ "(:|//)") {
+              return 400;
+          }
+
+          # 3. Path traversal: "..", "..." e "..\" contêm todos ".."
+          #    (não use "\\" dentro de aspas: o nginx transforma em "\" e muda a regex)
+          if ($raw_path ~ "\.\.") {
+              return 400;
+          }
+
+          # 4. Codificações hex, URL-encoded, UTF-8 overlong e unicode traversal
+          #    (%80 sozinho NÃO entra: faz parte de UTF-8 legítimo, ex.: %E2%80%99)
+          if ($raw_path ~* "(%2e|%5c|%c0|%c1|%e0%80|%f0%80|%u[0-9a-f]{4})") {
+              return 400;
+          }
+
+          # 5. Alvos clássicos de LFI — evita que o fallback do SPA responda 200 pra eles
+          if ($raw_path ~* "(win\.ini|boot\.ini|etc/passwd|web\.xml|\.htaccess|\.env($|[./]))") {
+              return 400;
+          }
+
+      NGINX_DEFAULT_EOF
+        cat > "$dir/hardening-locations.conf" <<'NGINX_DEFAULT_EOF'
+          # 6. Arquivos e diretórios ocultos
+          location ~ /\.(?!well-known).* {
+              deny all;
+              access_log off;
+              log_not_found off;
+          }
+
+          # 7. Extensões que não existem num SPA
+          location ~* \.(ini|conf|config|bak|old|sql|sh|inc|cfg|log|cgi|pl|asp|aspx|jsp|do|action)$ {
+              return 404;
+          }
+
+          # 8. Diretórios de servidor de aplicação
+          location ^~ /WEB-INF {
+              return 404;
+          }
+
+          location ^~ /META-INF {
+              return 404;
+          }
+
+      NGINX_DEFAULT_EOF
+        cat > "$dir/healthz.conf" <<'NGINX_DEFAULT_EOF'
+          # -------------------------------------------------------------
+          # HEALTHCHECK (probes do Kubernetes e smoke-test do pipeline)
+          # -------------------------------------------------------------
+          location = /healthz {
+              access_log off;
+              default_type text/plain;
+              return 200 "ok\n";
+          }
+
+      NGINX_DEFAULT_EOF
+        cat > "$dir/runtime-config.conf" <<'NGINX_DEFAULT_EOF'
+          # -------------------------------------------------------------
+          # CONFIGURAÇÃO EM RUNTIME — a mesma imagem serve qa/hml/produção
+          # -------------------------------------------------------------
+          # A app lê /config.json no bootstrap (provideAppInitializer).
+          location = /config.json {
+              include /etc/nginx/conf.d/security-headers.inc;
+              add_header Cache-Control "no-store" always;
+              default_type application/json;
+              return 200 '${APP_RUNTIME_CONFIG}';
+          }
+
+          # Feature flags do AMBIENTE (ADR-0019, ADR-0021): {"B2":true,...}. Quem escreve é só a Esteira,
+          # pelo job de flag (ConfigMap <projeto>-features → APP_FEATURES_JSON). Ausente = {} = tudo desligado.
+          location = /features.json {
+              include /etc/nginx/conf.d/security-headers.inc;
+              add_header Cache-Control "no-store" always;
+              default_type application/json;
+              return 200 '${APP_FEATURES_JSON}';
+          }
+
+      NGINX_DEFAULT_EOF
+        : > "$dir/extra.conf"
+        cat > "$dir/spa-routing.conf" <<'NGINX_DEFAULT_EOF'
+          # -------------------------------------------------------------
+          # ROTEAMENTO ANGULAR SPA
+          # -------------------------------------------------------------
+          location / {
+              try_files $uri $uri/ /index.html;
+              # add_header num location descarta os do nível de cima: repete o include.
+              include /etc/nginx/conf.d/security-headers.inc;
+          }
+
+      NGINX_DEFAULT_EOF
+        cat > "$dir/index-cache.conf" <<'NGINX_DEFAULT_EOF'
+          # -------------------------------------------------------------
+          # CONTROLE DE CACHE — INDEX.HTML
+          # -------------------------------------------------------------
+          location = /index.html {
+              include /etc/nginx/conf.d/security-headers.inc;
+              add_header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0" always;
+              add_header Pragma "no-cache" always;
+          }
+
+      NGINX_DEFAULT_EOF
+        cat > "$dir/static-cache.conf" <<'NGINX_DEFAULT_EOF'
+          # -------------------------------------------------------------
+          # CACHE DE ARQUIVOS ESTÁTICOS COM HASH
+          # -------------------------------------------------------------
+          location ~* \.(?:css|js|woff2?|svg|ttf|eot|ico|png|jpg|jpeg|webp)$ {
+              include /etc/nginx/conf.d/security-headers.inc;
+              add_header Cache-Control "public, max-age=31536000, immutable" always;
+              access_log off;
+          }
+
+      NGINX_DEFAULT_EOF
+        cat > "$dir/csp-report.conf" <<'NGINX_DEFAULT_EOF'
+          # Recebe os relatórios do report-uri da CSP e os escreve no stdout (log_format csp).
+          location = /csp-report {
+              limit_except POST { deny all; }
+              client_max_body_size 16k;
+              client_body_buffer_size 16k;
+              access_log /var/log/nginx/access.log csp if=$csp_log;
+              proxy_pass http://127.0.0.1:8081;
+              proxy_set_header Connection "";
+          }
+
+          location = /favicon.ico { access_log off; log_not_found off; }
+          location = /robots.txt  { access_log off; log_not_found off; }
+
+      NGINX_DEFAULT_EOF
+        cat > "$dir/gzip.conf" <<'NGINX_DEFAULT_EOF'
+          # -------------------------------------------------------------
+          # COMPRESSÃO GZIP
+          # -------------------------------------------------------------
+          gzip on;
+          gzip_vary on;
+          gzip_proxied any;
+          gzip_comp_level 6;
+          gzip_min_length 256;
+          gzip_types
+              text/plain
+              text/css
+              application/json
+              application/javascript
+              text/xml
+              application/xml
+              application/xml+rss
+              text/javascript
+              image/svg+xml;
+      NGINX_DEFAULT_EOF
+        cat > "$dir/security-headers.conf" <<'NGINX_DEFAULT_EOF'
+      add_header X-Frame-Options "SAMEORIGIN" always;
+      add_header X-Content-Type-Options "nosniff" always;
+      add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+      add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+      add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+      NGINX_DEFAULT_EOF
+        # CSP padrão mínima. Cada diretiva termina com:
+        #   @CSP_PROJETO_<DIRETIVA>@  → csp-extra-<diretiva> do arquivo do projeto (vale em todo ambiente, entra no build)
+        #   ${CSP_EXTRA_<DIRETIVA>}   → variável do ConfigMap (vale num ambiente só, entra no start do container)
+        # ${CSP_HEADER} = Content-Security-Policy (padrão) ou Content-Security-Policy-Report-Only.
+        cat > "$dir/csp.conf" <<'NGINX_DEFAULT_EOF'
+      add_header ${CSP_HEADER} "default-src 'self'; script-src 'self'@CSP_PROJETO_SCRIPT_SRC@ ${CSP_EXTRA_SCRIPT_SRC}; style-src 'self' 'unsafe-inline'@CSP_PROJETO_STYLE_SRC@ ${CSP_EXTRA_STYLE_SRC}; font-src 'self'@CSP_PROJETO_FONT_SRC@ ${CSP_EXTRA_FONT_SRC}; img-src 'self' data:@CSP_PROJETO_IMG_SRC@ ${CSP_EXTRA_IMG_SRC}; connect-src 'self'@CSP_PROJETO_CONNECT_SRC@ ${CSP_EXTRA_CONNECT_SRC}; frame-src 'self'@CSP_PROJETO_FRAME_SRC@ ${CSP_EXTRA_FRAME_SRC}; media-src 'self'@CSP_PROJETO_MEDIA_SRC@ ${CSP_EXTRA_MEDIA_SRC}; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; report-uri /csp-report;" always;
+      NGINX_DEFAULT_EOF
+      }
+
+      # Lê o arquivo de ajustes do projeto e separa cada bloco em $dir/<seção>.conf.
+      NginxParseProject() {
+        local file="$1" dir="$2" name
+        mkdir -p "$dir"
+        tr -d '\r' < "$file" | awk -v dir="$dir" '
+          function fail(msg) { printf "[ERRO] nginx/ajustes.conf linha %d: %s\n", NR, msg > "/dev/stderr"; bad = 1; exit 1 }
+          /^[ \t]*#@section([ \t]|$)/ {
+            if (cur != "") fail("#@section dentro de outra seção (falta #@end)")
+            name = $2
+            if (name == "") fail("#@section sem nome")
+            if (name == "extra") fail("use #@extra, não #@section extra")
+            if (name in seen) fail("seção repetida: " name)
+            seen[name] = 1; cur = name; printf "" > (dir "/" cur ".conf"); next
+          }
+          /^[ \t]*#@extra[ \t]*$/ {
+            if (cur != "") fail("#@extra dentro de outra seção (falta #@end)")
+            if ("extra" in seen) fail("#@extra repetido")
+            seen["extra"] = 1; cur = "extra"; printf "" > (dir "/extra.conf"); next
+          }
+          /^[ \t]*#@end[ \t]*$/ {
+            if (cur == "") fail("#@end sem seção aberta")
+            cur = ""; next
+          }
+          /^[ \t]*#@/ { fail("marcador desconhecido (typo?): " $0) }
+          {
+            if (cur == "") {
+              if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*#/) next
+              fail("conteúdo fora de #@section/#@extra: " $0)
+            }
+            print $0 > (dir "/" cur ".conf")
+          }
+          END {
+            if (bad) exit 1
+            if (cur != "") { printf "[ERRO] nginx/ajustes.conf: seção \"%s\" sem #@end\n", cur > "/dev/stderr"; exit 1 }
+          }
+        ' || return 1
+        for f in "$dir"/*.conf; do
+          [ -e "$f" ] || continue
+          name=$(basename "$f" .conf)
+          case " $NGINX_SECTION_NAMES " in
+            *" $name "*) ;;
+            *)
+              echo "[ERRO] nginx/ajustes.conf: seção desconhecida '$name'. Seções válidas: $NGINX_SECTION_NAMES"
+              return 1
+              ;;
+          esac
+        done
+      }
+
+      # NGINX_WORK = pasta temporária com default/ (padrão) e project/ (ajustes do projeto).
+      NginxPrepare() {
+        local file="$1" d
+        NGINX_WORK=$(mktemp -d)
+        NGINX_HAS_PROJECT=false
+        NginxWriteDefaults "$NGINX_WORK/default"
+        if [ ! -f "$file" ]; then
+          echo "[INFO] Nginx: sem $(basename "$(dirname "$file")")/ajustes.conf no projeto — configuração padrão do template"
+          return 0
+        fi
+        if ! tr -d '\r' < "$file" | grep -Eq '^[[:space:]]*#@(section|extra|end)([[:space:]]|$)'; then
+          if tr -d '\r' < "$file" | grep -Eqv '^[[:space:]]*(#.*)?$'; then
+            echo "[ERRO] nginx/ajustes.conf tem conteúdo mas nenhum marcador #@section/#@extra — fora de blocos só cabe comentário e linha em branco"
+            return 1
+          fi
+        fi
+        NginxParseProject "$file" "$NGINX_WORK/project" || return 1
+        NGINX_HAS_PROJECT=true
+        for d in $NGINX_CSP_DIRECTIVES; do
+          NginxCspExtra "$d" > /dev/null || return 1
+        done
+        if [ -f "$NGINX_WORK/project/csp.conf" ] && ls "$NGINX_WORK"/project/csp-extra-*.conf > /dev/null 2>&1; then
+          echo "[AVISO] Nginx: seções csp-extra-* ignoradas porque o projeto substituiu a seção csp por completo"
+        fi
+        echo "[INFO] Nginx: padrão do template com ajustes do projeto em: $(ls "$NGINX_WORK/project" | sed 's/\.conf$//' | tr '\n' ' ')"
+      }
+
+      NginxSectionFile() {
+        if [ -f "$NGINX_WORK/project/$1.conf" ]; then
+          printf '%s' "$NGINX_WORK/project/$1.conf"
+        else
+          printf '%s' "$NGINX_WORK/default/$1.conf"
+        fi
+      }
+
+      # Valor de csp-extra-<diretiva> do projeto, em uma linha, com espaço na frente (ou vazio).
+      NginxCspExtra() {
+        local f="$NGINX_WORK/project/csp-extra-$1.conf" val
+        [ -f "$f" ] || return 0
+        val=$(tr -d '\r' < "$f" | sed '/^[[:space:]]*#/d' | tr -s '[:space:]' ' ' | sed 's/^ //;s/ $//')
+        case "$val" in
+          *\;* | *\"* | *\$* | *\\*)
+            echo "[ERRO] nginx/ajustes.conf: seção csp-extra-$1 não pode conter ';', aspas duplas, '\$' nem '\\'" >&2
+            return 1
+            ;;
+        esac
+        if [ -n "$val" ]; then
+          printf ' %s' "$val"
+        fi
+        return 0
+      }
+
+      # Seção csp com os @CSP_PROJETO_<DIRETIVA>@ trocados pelos csp-extra-* do projeto.
+      NginxCspText() {
+        local d tok val content
+        content=$(cat "$(NginxSectionFile csp)")
+        for d in $NGINX_CSP_DIRECTIVES; do
+          val=$(NginxCspExtra "$d" | sed 's/[&|\\]/\\&/g')
+          tok="@CSP_PROJETO_$(printf '%s' "$d" | tr 'a-z-' 'A-Z_')@"
+          content=$(printf '%s\n' "$content" | sed "s|$tok|$val|g")
+        done
+        printf '%s\n' "$content"
+      }
+
+      # Monta $1/app.conf.template e $1/security-headers.inc.template.
+      NginxRender() {
+        local out="$1" s
+        mkdir -p "$out"
+        {
+          cat "$(NginxSectionFile http-level)"
+          echo "server {"
+          for s in $NGINX_SERVER_SECTIONS; do
+            cat "$(NginxSectionFile "$s")"
+            # cabeçalhos de segurança no nível do server (respostas de erro e rotas sem location próprio)
+            if [ "$s" = "body-size" ]; then
+              echo "    include /etc/nginx/conf.d/security-headers.inc;"
+              echo
+            fi
+          done
+          echo "}"
+        } > "$out/app.conf.template"
+        {
+          cat "$(NginxSectionFile security-headers)"
+          NginxCspText
+        } > "$out/security-headers.inc.template"
+        echo "======================================"
+        echo "= NGINX — CONFIGURAÇÃO GERADA"
+        echo "======================================"
+        echo "----- security-headers.inc.template -----"
+        cat "$out/security-headers.inc.template"
+        echo "----- app.conf.template -----"
+        cat "$out/app.conf.template"
+        echo "-----------------------------------------"
+      }
