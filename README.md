@@ -144,6 +144,8 @@ GitLab → Settings → CI/CD → Variables, com **Environment scope** `qa`, `hm
 | `APP_URL` | URL pública do ambiente — environment do GitLab, smoke-test e ZAP. Vazio = smoke/ZAP pulados |
 | `SMOKE_EXTRA_URLS` | Opcional: URLs completas a mais pro smoke-test, separadas por espaço (monorepo: a API no host próprio) |
 
+**Destinos vindos da Esteira.** Quando o `esteira-abrir` devolve `destinos` (contrato `docs/contrato-pipeline-v2.md`), `KUBE_CONTEXT`, `K8S_NAMESPACE`, `APP_URL` e `SMOKE_EXTRA_URLS` (e `HEALTH_PATH`, `K8S_OVERLAY_DIR`, `ROLLOUT_TIMEOUT`, `MIGRATION_*`) de cada Destino vêm da Esteira e valem **só no job daquele Destino**, por cima destas variáveis. Sem `destinos` na resposta (Esteira antiga, `ESTEIRA_FALLBACK=true`), nada muda: um deploy com as variáveis acima. No GitLab continuam segredos, segurança, globais e o que define o build (`APP_TECHNOLOGY`, `DOTNET_APPS`, `EF_PROJECT`...).
+
 ### Outras variáveis
 
 | Variável | Default | Descrição |
@@ -186,6 +188,8 @@ Sempre exporta `IMAGE_REFS` (`nome=repo@sha256:...`) — deploy e scan de imagem
 ## Deploy (Kubernetes)
 
 Roda em `fluxo` (qa, ou produção com Atalho), `promocao` (hml, produção) e `rollback`. A aprovação humana é da Esteira, antes do disparo: **não há `when: manual`**.
+
+**Por Destino.** O job `gerar-deploy` escreve um pipeline filho com `deploy-<destino>` + `smoke-<destino>` para cada Destino devolvido pela Esteira, em sequência por `ordem` (o 1º é canário: o próximo só começa se o deploy e o smoke do anterior passarem). O job `deploy` o dispara com `strategy: depend`. Os passos abaixo valem para cada Destino. O ZAP roda uma vez, contra o 1º Destino. Detalhes: `deploy/destinos.yml`. Teste do gerador: `sh tools/tests/destinos/run.sh`.
 
 0. **Flags**: o estado dos flags do Ambiente (`FLAGS_ESTADO`, devolvido pela Esteira) vira o ConfigMap `<projeto>-features` (`Features__<Fatia>=true|false` e `APP_FEATURES_JSON`). Os Deployments o leem com `envFrom ... optional: true`; flag ausente = desligado.
 1. **Migrations** (se `EF_PROJECT`; nunca no rollback): Job no cluster rodando o `efbundle` com a connection string do Secret. Falhou → app não é atualizada.
@@ -241,7 +245,7 @@ O processo `preview` (botão "Abrir review" da Esteira) compila o front em modo 
 
 ## Publicar uma versão do template
 
-1. Trocar a versão em **todas** as referências: `ref: vX.Y.Z` nos `include` e o default de `SECURITY_SCANNER_IMAGE`/`OPENGREP_IMAGE` (`grep -rn "v1.0.0" --include=*.yml .`).
+1. Trocar a versão em **todas** as referências: `ref: vX.Y.Z` nos `include`, `TEMPLATE_REF` no `ci-execucao.yml` e o default de `SECURITY_SCANNER_IMAGE`/`OPENGREP_IMAGE` (`grep -rn "v1.0.0" --include=*.yml .`).
 2. Commit em `main`, tag `vX.Y.Z` (o template mantém o "v"; o "sem v" é das versões das **aplicações**), push da tag.
 3. O pipeline do próprio repo (`.gitlab-ci.yml`) confere que as referências batem com a tag e publica `security-scanner` e `opengrep` no registry.
 4. Projetos atualizam o `ref` quando decidirem. A `v1.0.0` só existe depois de a tag ser criada.
