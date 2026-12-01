@@ -127,12 +127,13 @@
       when: on_success
     - when: never
 
-# Smoke (só leitura): depois de deploy ou de liberação.
+# Smoke (só leitura) da Liberação. O do deploy (fluxo, promocao, rollback) é gerado por
+# Destino no pipeline filho do `deploy` (deploy/destinos.yml).
 .rules-smoke-test:
   rules:
     - if: '$SKIP_DEPLOY == "true"'
       when: never
-    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_PROCESS =~ /^(fluxo|promocao|rollback|liberacao)$/'
+    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_PROCESS == "liberacao"'
       when: on_success
     - when: never
 

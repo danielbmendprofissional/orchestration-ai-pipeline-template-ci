@@ -26,7 +26,8 @@
 #
 # Nos processos do bot, ESTEIRA_URL é obrigatória: o `esteira-abrir` (contrato
 # /api/pipeline/v2, docs/contrato-pipeline-v2.md) recusa quando não há Entrega
-# aberta para o Projeto e o SHA, e devolve o estado dos flags do Ambiente.
+# aberta para o Projeto e o SHA, e devolve o estado dos flags do Ambiente e os Destinos
+# (destinos.json, artifact lido pelo job gerar-deploy do ci-execucao; deploy/destinos.yml).
 # Repositórios da própria Esteira (ESTEIRA_FALLBACK=true) ficam fora do esquema:
 # promoção manual na tela do GitLab, sem `esteira-abrir` (ADR-0018, ADR-0025).
 .controlar-pipeline:
@@ -40,7 +41,7 @@
   script:
     - |
       set -eu
-      rm -f context.env resposta.json || true
+      rm -f context.env resposta.json destinos.json || true
       echo "[INFO] Iniciando controle de pipeline"
 
       Def() { echo "${1}=${2}" >> context.env; }
@@ -166,6 +167,9 @@
       # 3. A Esteira autoriza (fail-closed): sem Entrega aberta, nenhum Artefato nasce
       # ------------------------------------------------------------
       FLAGS_ESTADO=""
+      # Destinos do Ambiente (campo `destinos` do esteira-abrir). `null` = a Esteira não informou
+      # (Esteira antiga, ESTEIRA_FALLBACK=true, processo sem abrir): o deploy usa as variáveis do GitLab.
+      DESTINOS=null
       case "$PROCESS" in
         fluxo|promocao|liberacao|flag|rollback|rotulo)
           if [ "$FALLBACK" = "true" ]; then
@@ -196,6 +200,10 @@
             fi
             FLAGS_ESTADO=$(jq -r '.feature_flags // ""' resposta.json)
             echo "[INFO] Esteira autorizou. Flags do Ambiente: ${FLAGS_ESTADO:-<nenhum>}"
+            jq -e '(.destinos == null) or (.destinos | type == "array")' resposta.json >/dev/null \
+              || Erro "resposta da Esteira com 'destinos' inválido (esperado: lista)"
+            DESTINOS=$(jq -c '.destinos' resposta.json)
+            echo "[INFO] Destinos do Ambiente: $(printf '%s' "$DESTINOS" | jq -r 'if . == null then "<não informados: deploy com as variáveis do GitLab>" elif length == 0 then "<nenhum: deploy pulado>" else (map(.nome) | join(", ")) end')"
           fi
           ;;
       esac
@@ -210,6 +218,7 @@
         liberacao:production) ZAP_MODE=passive ;;
       esac
 
+      printf '%s\n' "$DESTINOS" > destinos.json
       Def PIPELINE_PROCESS "$PROCESS"
       Def PIPELINE_ENV "$ENV_NAME"
       Def PIPELINE_TAG "$TAG"
@@ -227,6 +236,9 @@
         printf "[INFO] %-20s: %s\n" "$key" "$value"
       done < context.env
   artifacts:
+    expire_in: 1 day
+    paths:
+      - destinos.json
     reports:
       dotenv: context.env
 
