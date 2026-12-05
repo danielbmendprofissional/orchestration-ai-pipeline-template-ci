@@ -1,73 +1,159 @@
 # "image: web" é placeholder: o deploy do template troca pelo digest.
 # Configuração por ambiente entra pelo ConfigMap web-config (overlay):
 # APP_RUNTIME_CONFIG vira o /config.json; CSP_EXTRA_<DIRETIVA> soma origens à CSP padrão; CSP_HEADER=Content-Security-Policy-Report-Only só reporta.
+
+# Isso aqui estou só informando uma controller/endpoint da api do kubernetes
+# e informando o tipo de manifesto que quero rodar nesse arquivo aqui (Deployment)
 apiVersion: apps/v1
 kind: Deployment
+
+# ai é só o nome desse meu objeto que estou criando
 metadata:
   name: web
+
+# esse "spec" aqui é eu informando o estado desejado, o que eu quero
 spec:
-  replicas: 1
+
+  # ai no caso eu quero que ele tenha 3 replica só (+ replica + custo + beneficios
+  # (trade-off)), se der ruim em 1 pod ele ja substitui o outro, mas se der ruim no
+  # NODE (servidor) ai cai tudo mesmo
+  replicas: 3
+
+  # ai aqui é o "filtro" para o deployment ver que o pod é dele
+  # a replica vai ter esse label "web"
   selector:
     matchLabels:
       app.kubernetes.io/name: web
+
+  # ai aqui ele define para cada replica esse label web
   template:
     metadata:
       labels:
         app.kubernetes.io/name: web
+
+    # Agora essa spec aqui é focada nos pods (
+    #    configuração geral (automount, imagepullsecrest,
+    #    security).
+    #
+    #    configuração container (s)
+    #
+    #    volumes
+    # )
     spec:
+
+      # isso é pra ver se libera para esse pod o token que acessa
+      # o api server do kubernetes, não precisa então deixa false
+      # depois alguém invade o nginx e não vai ter acesso a API.
       automountServiceAccountToken: false
+
+      # isso aqui é o secret que eu uso para acessar a minha image
+      # dessa aplicação ai
       imagePullSecrets:
         - name: gitlab-registry
+
+      # Aqui umas questões de segurança, vai rodar com o usuário 101
+      # sem ser root
       securityContext:
         runAsNonRoot: true
         runAsUser: 101
+
+        # isso coloca um filtro nas chamadas que o container pode fazer
+        # ao kernel do linux, ai esse padrão bloqueia coisas perigosas
         seccompProfile:
           type: RuntimeDefault
+
+      # aqui ele define o container mesmo, nome, image, porta
+      # onde ele vai ouvir ("rodar")
       containers:
         - name: web
           image: web
           ports:
             - containerPort: 8080
+
+          # aqui to definindo env variables para o container
+          # o nginx le e gera o /config.json + CSP
+          # a mesma imagem recebe configs diferentes por ambientes
+          # aqui NÃO vem variaveis sensiveis e secrets
+          # são só configs do angular|nginx mesmo para o ambiente
           envFrom:
             - configMapRef:
                 name: web-config
+
             # Estado dos feature flags do Ambiente (<projeto>-features), escrito só pela Esteira.
             # optional: sem o ConfigMap, a imagem sobe com APP_FEATURES_JSON={} = tudo desligado.
             - configMapRef:
                 name: meu-projeto-features
                 optional: true
+
+      # Aqui validam a vida desse pod
+          # Se está podendo receber trafego
+          # Se não = sai do service, mas não reinicia
+          # ai no caso esse cara com erro sai do service, mas
+          # fica caindo no livenessProbe até voltar
+          # se não voltar ai trampo manual
           readinessProbe:
             httpGet:
               path: /healthz
               port: 8080
             periodSeconds: 5
+
+          # ve se ta vivo ou se travou
+          # se travou = reinicia
           livenessProbe:
             httpGet:
               path: /healthz
               port: 8080
             periodSeconds: 15
+
+          # Aqui eu defino os recursos desse  container
+          # Isso aqui voce vai descobrindo e ajustando, tem numero certeiro não.
           resources:
+            # isso é o que o container ja reserva
             requests:
               cpu: 20m
               memory: 32Mi
+            # isso aqui é o teto, se passar mata
             limits:
               memory: 128Mi
+
+          # Esse aqui é segurança do container, o de cima era do pod
           securityContext:
+            # nao ganha mais privilegios
             allowPrivilegeEscalation: false
+            # arquivos só leitura
             readOnlyRootFilesystem: true
+            # remove todos os podres do root
             capabilities:
               drop: ["ALL"]
           # root FS só-leitura: o nginx renderiza a config (envsubst) e grava pid/cache aqui
+
+          # Esse aqui é o volume nivel container, ele está mapeando o volume do pod
+          # para o modelo de container, ai no caso 1 pod se tem N containers, todos
+          # compartilham o mesmo container...
+
+          # Nesse caso meu é 3 pods (cada um tem seu volume separado) e interno a cada pod tenho 1
+          # container, ai ele só mapea mesmo
           volumeMounts:
             - name: nginx-conf
               mountPath: /etc/nginx/conf.d
             - name: tmp
               mountPath: /tmp
+
+      # Esse aqui é o volume do pod
       volumes:
         - name: nginx-conf
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+
+# Esse cara aqui é o "portão de entrada" para esse workload
+# meio que ele define:
+
+# 1- o chamador vai bater na web:80 (service)
+# 2- ai a service escolhe um pod do selector (name web)
+# 3- a serive comunica com o pod pela porta 8080
+# 4- a service entrega o pod ao chamador
+
 ---
 apiVersion: v1
 kind: Service

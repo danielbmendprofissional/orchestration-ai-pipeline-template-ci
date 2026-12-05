@@ -1,8 +1,21 @@
+# Arquivo de config da ferramenta "kustomize" da api do kubernetes
+# ele serve para os casos como o meu que cada enviroment muda alguns
+# pontos, exemplo:
+
+# QA, Homolog, Produção todos levam a mesma base do web.yaml, porém
+# cada um tem suas especificidades e muda alguns valores
+
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# esse aqui é o "resource base" que será lista os arquivos que serão
+# alterados pelo overlay
 resources:
   - web.yaml
+# esse aqui é o labels adicionando esse part-of "meu-projeto" no metadata
+# do Workload e do Service.
 labels:
   - pairs:
       app.kubernetes.io/part-of: meu-projeto
+    # Isso é só para não incluir essa label em um selector existente dos
+    # meus .yaml e manter no metadata
     includeSelectors: false

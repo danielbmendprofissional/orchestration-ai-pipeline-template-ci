@@ -1,10 +1,17 @@
 # Um overlay por ambiente: dev, qa, hml, production (nome = PIPELINE_ENV).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# Esse namespace preciso entender se ficaria QA ou esteira
 namespace: meu-projeto
+# Aqui ele está listando tudo que o overlay de QA inclu
+# tudo que vem na base já (Deployment e Service que eu criei no
+# web.yaml + o kustomization base)
+# e o ingress (de qa)
 resources:
   - ../../base
   - ingress.yaml
+# Aqui eu estou pegando essa chave do web-config que tava no base
+# e dizendo que dentro dela tenho esses dois key:value para QA
 configMapGenerator:
   - name: web-config
     literals:

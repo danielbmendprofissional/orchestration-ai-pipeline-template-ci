@@ -1,22 +1,59 @@
+# Aqui é o mesmo esquema de sempre estou informando a api do kubernetes
+# e o serviço de ingress
+
+# ai o ingress é a porta de entrada para fora, funciona assim:
+# os workloads internos e todo o enviroment k8s se comunicam via
+# services.
+# Agora para quem for de FORA comunicar com o pessoal de dentro
+# é via ingress ele chama o service
+
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: web
+
+  # Isso aqui são metadados extras e diferente de labels, servem
+  # para que ferramentas externas leiam, como se fossem "instruções".
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt
 spec:
+
+  # Aqui eu escolho qual controller atende esse ingress, escolhi
+  # a traefik
   ingressClassName: traefik
+
+  # tls liga o HTTPS para esse ingress
   tls:
+      # aqui ficam os domínios que o certificado cobre
     - hosts: [qa.meu-projeto.dev]
+      # aqui é o identificador (name) do secret onde o certificado
+      # fica guardado, traefik vai procurar aqui
       secretName: web-tls
+
+  # regra de roteamento que precisa bater certinho
   rules:
+
+      # só vale para requisições nesse dolminio
     - host: qa.meu-projeto.dev
       http:
+
+        # aqui são as paths que liberam nesse dominio e o
+        # "/" é meio que libera tudo depois do dominio
         paths:
           - path: /
+
+            # ai aqui estou dizendo que tudo precisa ser algo como
+            # "qa.meu-projeto.dev/"
             pathType: Prefix
+
+            # aqui é para ONDE esse ingress manda o destino (service)
             backend:
               service:
+
+                # aqui informe o name (identificador) do service
+                # que é o que está no meu web.yaml
                 name: web
+                # Aqui eu informo a porta do service (web:80)
+                # e o SERVICE que vai chamar a porta do pod (:8080)
                 port:
                   number: 80

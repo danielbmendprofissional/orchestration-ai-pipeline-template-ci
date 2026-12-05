@@ -1,74 +1,145 @@
 # "image: api" é placeholder: o deploy do template troca pelo digest
 # ($CI_REGISTRY_IMAGE/api@sha256:...) via kustomize edit set image.
 # O nome do Deployment precisa ser igual ao nome da app em DOTNET_APPS.
+
+# apiVersion é da api do kubernetes e vamos usar o Deployment para o
+# manifesto
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: api
+# Aqui eu vou deixar 3 replicas de pod ligadas ao mesmo tempo recebendo trafego
+# se 1 delas cair o Deployment ja sobe outra para sempre ter 3
 spec:
-  replicas: 1
+  replicas: 3
+
+  # Aqui sou eu falando para o manifesto qual o filtro para os meus pods
   selector:
     matchLabels:
       app.kubernetes.io/name: api
+
+  # Aqui sou eu definindo o identificador dos meus pods
   template:
     metadata:
       labels:
         app.kubernetes.io/name: api
+
+    # Agora essa spec aqui é focada nos pods (
+    #    configuração geral (automount, imagepullsecrest,
+    #    security).
+    #
+    #    configuração container (s)
+    #
+    #    volumes
+    # )
     spec:
+
+      # isso é pra ver se libera para esse pod o token que acessa
+      # o api server do kubernetes, não precisa então deixa false
+      # depois alguém invade o nginx e não vai ter acesso a API
       automountServiceAccountToken: false
+
       # Registry privado do GitLab: Secret criado uma vez por cluster/namespace com um
       # deploy token (read_registry) — ver README do template-ci.
       imagePullSecrets:
         - name: gitlab-registry
+
+      # aqui ele  roda como non root, porém não informa o user
+      # = vamos usar o user da imagem que o container carrega
+      # porém precisa ser UID.
       securityContext:
         runAsNonRoot: true
+
+        # Aqui é o modelo de runtime default igual o do web para
+        # dar somente as liberações necessarias ao container no kernel
         seccompProfile:
           type: RuntimeDefault
+
+      # aqui ele define o container mesmo, nome, image, porta
+      # onde ele vai ouvir ("rodar")
       containers:
         - name: api
           image: api
           ports:
             - containerPort: 8080
-          # Estado dos feature flags do Ambiente (Features__<Fatia>=true|false), escrito só pela Esteira.
-          # optional: flag ausente conta como desligado, no código. O .NET lê no start: mudar flag reinicia o pod.
+
+          # Estado dos feature flags do Ambiente (<projeto>-features), escrito só pela Esteira.
+          # optional: sem o ConfigMap, a imagem sobe com APP_FEATURES_JSON={} = tudo desligado.
           envFrom:
             - configMapRef:
                 name: meu-projeto-features
                 optional: true
+
+          # Aqui eu seto as env "secret" que são default em todos os meus ambientes,
+          # o que não for default eu vou configurar só no overlay
+          # por hora só o connection string, mas deve vir keycloack, rabbit, etc...
+          # OBS: é só o name e a chave, valor aparece nao kkkkkk
           env:
             - name: ConnectionStrings__Default
               valueFrom:
                 secretKeyRef:
                   name: meu-projeto-db      # mesmo Secret usado pelo Job de migrations
                   key: connection
+
+          # Aqui é health mesmo,
+          # Se está podendo receber trafego
+          # Se não = sai do service, mas não reinicia
+          # ai no caso esse cara com erro sai do service, mas
+          # fica caindo no livenessProbe até voltar
+          # se não voltar ai trampo manual
           readinessProbe:
             httpGet:
               path: /health
               port: 8080
             periodSeconds: 5
+
+          # ve se ta vivo ou se travou
+          # se travou = reinicia
           livenessProbe:
             httpGet:
               path: /health
               port: 8080
             initialDelaySeconds: 10
             periodSeconds: 15
+
+          # Aqui eu defino os recursos desse  container
+          # Isso aqui voce vai descobrindo e ajustando, tem numero certeiro não.
           resources:
             requests:
               cpu: 100m
               memory: 128Mi
             limits:
               memory: 512Mi
+
+          # Esse aqui é segurança do container, o de cima era do pod
           securityContext:
+            # nao ganha mais privilegios
             allowPrivilegeEscalation: false
+            # arquivos só leitura
             readOnlyRootFilesystem: true
+            # remove todos os podres do root
             capabilities:
               drop: ["ALL"]
+
+          # Esse aqui é o volume nivel container, ele está mapeando o volume do pod
+          # para o modelo de container, ai no caso 1 pod se tem N containers, todos
+          # compartilham o mesmo container...
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+
+      # Esse aqui é o volume do pod
       volumes:
         - name: tmp
           emptyDir: {}
+
+# Esse cara aqui é o "portão de entrada" para esse workload
+# meio que ele define:
+
+# 1- o chamador vai bater na api:80 (service)
+# 2- ai a service escolhe um pod do selector (name api)
+# 3- a serive comunica com o pod pela porta 8080
+# 4- a service entrega o pod ao chamador
 ---
 apiVersion: v1
 kind: Service
