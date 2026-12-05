@@ -28,6 +28,16 @@ security-scanner-build:
   script:
     - dotnet build tools/security-scanner/src/SecurityScanner.Cli -c Release
 
+# Gerador do deploy por Destino (deploy/destinos.yml): testa o mesmo código que roda no job.
+destinos-testes:
+  stage: check
+  image: alpine:3.22
+  tags:
+    - $RUNNER_TAG
+  script:
+    - apk add --no-cache jq yq >/dev/null
+    - sh tools/tests/destinos/run.sh
+
 # Toda referência de versão do template precisa bater com a tag sendo publicada
 # (include ref + imagens default) — senão um projeto fixado em vX puxa arquivo de vY.
 versao-consistente:
@@ -40,7 +50,7 @@ versao-consistente:
   script:
     - |
       set -eu
-      ERRADOS=$(grep -rnE "ref: v[0-9]|template-ci/(security-scanner|opengrep):v[0-9]" --include=*.yml . \
+      ERRADOS=$(grep -rnE "ref: v[0-9]|TEMPLATE_REF: \"v[0-9]|template-ci/(security-scanner|opengrep):v[0-9]" --include=*.yml . \
         | grep -v "^./.gitlab-ci.yml" | grep -v "examples/" | grep -v -- "$CI_COMMIT_TAG" || true)
       if [ -n "$ERRADOS" ]; then
         echo "[ERRO] Referências de versão diferentes de $CI_COMMIT_TAG:"

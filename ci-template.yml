@@ -108,6 +108,8 @@ disparar-execucao:
     forward:
       pipeline_variables: true
   variables:
+    # o filho busca o destinos.json (artifact do controlar-pipeline) por needs:pipeline
+    PARENT_PIPELINE_ID: $CI_PIPELINE_ID
     PIPELINE_PROCESS: $PIPELINE_PROCESS
     PIPELINE_ENV: $PIPELINE_ENV
     PIPELINE_TAG: $PIPELINE_TAG

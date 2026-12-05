@@ -1,0 +1,84 @@
+#!/bin/sh
+# Casos do gerador de deploy por Destino (deploy/destinos.yml, job .gerar-deploy-destinos).
+# Uso: sh casos.sh <gerador.sh>   (precisa de jq e yq no PATH; o run.sh cuida disso)
+set -u
+GERADOR="$1"
+TMP=$(mktemp -d)
+FALHAS=0
+TOTAL=0
+
+passa() { TOTAL=$((TOTAL + 1)); echo "  ok   $1"; }
+falha() { TOTAL=$((TOTAL + 1)); FALHAS=$((FALHAS + 1)); echo "  FALHOU $1"; }
+
+# roda <caso> <json>  → cria $TMP/<caso>, grava destinos.json (se json != "-"), roda o gerador lá dentro
+roda() {
+  caso="$1"; json="$2"
+  mkdir -p "$TMP/$caso"
+  [ "$json" = "-" ] || printf '%s' "$json" > "$TMP/$caso/destinos.json"
+  (cd "$TMP/$caso" && sh "$GERADOR" > saida.txt 2>&1)
+  echo $? > "$TMP/$caso/exit"
+}
+saiu() { [ "$(cat "$TMP/$1/exit")" = "$2" ]; }
+tem() { grep -qF -- "$2" "$TMP/$1/$3"; }
+
+echo "[caso 1] destinos null (Esteira antiga ou fallback): um deploy com as variáveis do GitLab"
+roda c1 'null'
+saiu c1 0 && passa "exit 0" || falha "exit 0"
+yq e '.' "$TMP/c1/deploy-destinos.yml" > /dev/null 2>&1 && passa "YAML válido" || falha "YAML válido"
+[ "$(yq e '.deploy-padrao.extends' "$TMP/c1/deploy-destinos.yml")" = ".deploy-kubernetes" ] && passa "deploy-padrao estende .deploy-kubernetes" || falha "deploy-padrao estende .deploy-kubernetes"
+[ "$(yq e '.smoke-padrao.needs[0]' "$TMP/c1/deploy-destinos.yml")" = "deploy-padrao" ] && passa "smoke-padrao depende do deploy" || falha "smoke-padrao depende do deploy"
+tem c1 'K8S_NAMESPACE' deploy-destinos.yml && falha "não deve sobrescrever K8S_NAMESPACE" || passa "não sobrescreve K8S_NAMESPACE"
+tem c1 'APP_URL=' deploy-destinos.env && falha "não deve exportar APP_URL" || passa "não exporta APP_URL"
+
+echo "[caso 2] destinos [] (ambiente habilitado sem Destino): deploy pulado"
+roda c2 '[]'
+saiu c2 0 && passa "exit 0" || falha "exit 0"
+yq e '.' "$TMP/c2/deploy-destinos.yml" > /dev/null 2>&1 && passa "YAML válido" || falha "YAML válido"
+[ "$(yq e 'has("deploy-pulado")' "$TMP/c2/deploy-destinos.yml")" = "true" ] && passa "gera deploy-pulado" || falha "gera deploy-pulado"
+tem c2 'extends: .deploy-kubernetes' deploy-destinos.yml && falha "não deve gerar deploy real" || passa "não gera deploy real"
+
+echo "[caso 3] dois Destinos fora de ordem: sequencial por ordem, config por Destino"
+roda c3 '[{"nome":"aws","ordem":2,"configuracao":{"K8S_NAMESPACE":"prod-aws","KUBE_CONTEXT":"grp/proj:aws","APP_URL":"https://aws.exemplo.dev"}},{"nome":"local","ordem":1,"configuracao":{"K8S_NAMESPACE":"prod","KUBE_CONTEXT":"grp/proj:local","APP_URL":"https://local.exemplo.dev","SMOKE_EXTRA_URLS":"https://api.local.exemplo.dev/health"}}]'
+Y="$TMP/c3/deploy-destinos.yml"
+saiu c3 0 && passa "exit 0" || falha "exit 0"
+yq e '.' "$Y" > /dev/null 2>&1 && passa "YAML válido" || falha "YAML válido"
+[ "$(yq e '.deploy-local.needs' "$Y")" = "null" ] && passa "1º Destino não espera ninguém" || falha "1º Destino não espera ninguém"
+[ "$(yq e '.deploy-aws.needs[0]' "$Y")" = "smoke-local" ] && passa "2º Destino espera o smoke do 1º" || falha "2º Destino espera o smoke do 1º"
+[ "$(yq e '.deploy-local.variables.K8S_NAMESPACE' "$Y")" = "prod" ] && passa "K8S_NAMESPACE do local" || falha "K8S_NAMESPACE do local"
+[ "$(yq e '.deploy-aws.variables.KUBE_CONTEXT' "$Y")" = "grp/proj:aws" ] && passa "KUBE_CONTEXT do aws" || falha "KUBE_CONTEXT do aws"
+[ "$(yq e '.smoke-local.variables.SMOKE_EXTRA_URLS' "$Y")" = "https://api.local.exemplo.dev/health" ] && passa "SMOKE_EXTRA_URLS no smoke" || falha "SMOKE_EXTRA_URLS no smoke"
+[ "$(yq e '.deploy-aws.retry.max' "$Y")" = "1" ] && passa "retry próprio por Destino" || falha "retry próprio por Destino"
+tem c3 'APP_URL=https://local.exemplo.dev' deploy-destinos.env && passa "APP_URL do 1º Destino vai para o ZAP" || falha "APP_URL do 1º Destino vai para o ZAP"
+[ "$(yq e '.include[0].ref' "$Y")" = '$TEMPLATE_REF' ] && passa "include usa \$TEMPLATE_REF" || falha "include usa \$TEMPLATE_REF"
+
+echo "[caso 4] chave fora da lista permitida é ignorada com aviso"
+roda c4 '[{"nome":"local","ordem":1,"configuracao":{"K8S_NAMESPACE":"qa","APP_TECHNOLOGY":"dotnet","DOTNET_APPS":"api=src/Api.csproj"}}]'
+saiu c4 0 && passa "exit 0" || falha "exit 0"
+tem c4 'APP_TECHNOLOGY' deploy-destinos.yml && falha "APP_TECHNOLOGY não pode entrar no YAML" || passa "APP_TECHNOLOGY fora do YAML"
+tem c4 '[AVISO]' saida.txt && passa "avisa a chave ignorada" || falha "avisa a chave ignorada"
+
+echo "[caso 5] \$ no valor é escapado ('\$\$'), valor numérico vira texto"
+roda c5 '[{"nome":"local","ordem":1,"configuracao":{"APP_URL":"https://x.dev/$HOME","ROLLOUT_TIMEOUT":300}}]'
+saiu c5 0 && passa "exit 0" || falha "exit 0"
+yq e '.' "$TMP/c5/deploy-destinos.yml" > /dev/null 2>&1 && passa "YAML válido" || falha "YAML válido"
+tem c5 '$$HOME' deploy-destinos.yml && passa "\$ escapado" || falha "\$ escapado"
+[ "$(yq e '.deploy-local.variables.ROLLOUT_TIMEOUT' "$TMP/c5/deploy-destinos.yml")" = "300" ] && passa "número vira texto" || falha "número vira texto"
+
+echo "[caso 6] entradas inválidas reprovam (fail-closed)"
+roda c6a '[{"nome":"Local X","ordem":1,"configuracao":{}}]'
+saiu c6a 1 && passa "nome fora do padrão" || falha "nome fora do padrão"
+roda c6b '[{"nome":"a","ordem":1,"configuracao":{}},{"nome":"a","ordem":2,"configuracao":{}}]'
+saiu c6b 1 && passa "nome repetido" || falha "nome repetido"
+roda c6c '{"nome":"a"}'
+saiu c6c 1 && passa "objeto no lugar da lista" || falha "objeto no lugar da lista"
+roda c6d '[{"nome":"a","ordem":1,"configuracao":{"APP_URL":{"x":1}}}]'
+saiu c6d 1 && passa "valor não escalar" || falha "valor não escalar"
+roda c6e '-'
+saiu c6e 1 && passa "destinos.json ausente" || falha "destinos.json ausente"
+roda c6f '[{"nome":"a","ordem":1,"configuracao":{"APP_URL":"x\ny: injetado"}}]'
+saiu c6f 1 && passa "quebra de linha no valor (injeção no dotenv/YAML)" || falha "quebra de linha no valor (injeção no dotenv/YAML)"
+
+echo
+echo "$((TOTAL - FALHAS))/$TOTAL verificações passaram"
+rm -rf "$TMP"
+[ "$FALHAS" -eq 0 ]

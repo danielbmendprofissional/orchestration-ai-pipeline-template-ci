@@ -30,12 +30,16 @@ include:
       - /security/gate.yml
       - /security/zap.yml
       - /deploy/kubernetes.yml
+      - /deploy/destinos.yml
       - /deploy/flags.yml
       - /deploy/preview.yml
       - /verify/smoke-test.yml
 
 variables:
   RUNNER_TAG: "self-hosted"
+  # Versão do template que o pipeline de deploy por Destino (gerado em runtime) inclui.
+  # Trocar junto com os `ref:` (README, "Publicar uma versão").
+  TEMPLATE_REF: "v1.0.0"
 
 stages:
   - build
@@ -164,9 +168,24 @@ security-gate:
 # ============================================================
 # = DEPLOY / FLAGS / PREVIEW
 # ============================================================
-deploy:
-  extends: .deploy-kubernetes
+# Deploy por Destino: o gerar-deploy lê os Destinos que a Esteira devolveu no esteira-abrir
+# (destinos.json, da pipeline mãe) e escreve um pipeline filho com um deploy+smoke por Destino,
+# em sequência (deploy/destinos.yml). O `deploy` o dispara; strategy: depend faz a mãe refletir
+# o resultado. Sem Destinos na resposta da Esteira, gera um deploy só, com as variáveis do GitLab.
+gerar-deploy:
+  extends: .gerar-deploy-destinos
   needs:
+    - pipeline: $PARENT_PIPELINE_ID
+      job: controlar-pipeline
+      artifacts: true
+  rules:
+    - !reference [.rules-deploy, rules]
+
+deploy:
+  stage: deploy
+  needs:
+    - job: gerar-deploy
+      artifacts: true
     - job: image
       artifacts: true
     - job: security-gate
@@ -174,6 +193,21 @@ deploy:
       optional: true
   rules:
     - !reference [.rules-deploy, rules]
+  trigger:
+    include:
+      - artifact: deploy-destinos.yml
+        job: gerar-deploy
+    strategy: depend
+    forward:
+      pipeline_variables: true
+  variables:
+    RUNNER_TAG: $RUNNER_TAG
+    TEMPLATE_REF: $TEMPLATE_REF
+    PIPELINE_PROCESS: $PIPELINE_PROCESS
+    PIPELINE_ENV: $PIPELINE_ENV
+    PIPELINE_TAG: $PIPELINE_TAG
+    FLAGS_ESTADO: $FLAGS_ESTADO
+    IMAGE_REFS: $IMAGE_REFS
 
 flag:
   extends: .apply-flags
@@ -204,20 +238,28 @@ registry-limpeza:
 # ============================================================
 # = VERIFICAÇÃO PÓS-DEPLOY
 # ============================================================
+# Smoke do deploy (fluxo, promocao, rollback) roda no pipeline por Destino (um por Destino).
+# Este aqui só cobre a Liberação, que liga flags e não faz deploy.
 smoke-test:
   extends: .smoke-test
   needs:
-    - job: deploy
-      optional: true
     - job: flag
       optional: true
   rules:
     - !reference [.rules-smoke-test, rules]
 
+# ZAP roda uma vez, contra o APP_URL do 1º Destino (dotenv do gerar-deploy); na Liberação,
+# contra o APP_URL do ambiente. Espera o deploy de todos os Destinos.
 dast-zap:
   extends: .zap-scan
   needs:
+    - job: deploy
+      optional: true
+    - job: gerar-deploy
+      artifacts: true
+      optional: true
     - job: smoke-test
+      optional: true
   rules:
     - !reference [.rules-dast, rules]
 
@@ -226,5 +268,8 @@ dast-gate:
   needs:
     - job: dast-zap
       artifacts: true
+    - job: gerar-deploy
+      artifacts: true
+      optional: true
   rules:
     - !reference [.rules-dast, rules]

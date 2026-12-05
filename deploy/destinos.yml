@@ -1,0 +1,148 @@
+# ============================================================
+# =        TEMPLATE DEPLOY POR DESTINO (child pipeline dinâmico)
+# ============================================================
+# Um Ambiente pode ter mais de um Destino (produção: `local`, `aws`). A lista só existe em
+# runtime (resposta do esteira-abrir, campo `destinos`) e `parallel:matrix` é estático, então o
+# job `gerar-deploy` escreve um pipeline filho (deploy-destinos.yml) com UM deploy por Destino
+# (log, retry e status próprios) e o job `deploy` do ci-execucao o dispara com `strategy: depend`.
+#
+# Entrada: destinos.json, artifact do `controlar-pipeline` (a mãe), um destes:
+#   null   a Esteira não informou Destinos (Esteira antiga, ESTEIRA_FALLBACK=true): UM deploy
+#          `padrao` com as variáveis do GitLab, exatamente como antes
+#   []     Ambiente habilitado sem Destino: nada a publicar, o deploy é pulado
+#   [{nome, ordem, configuracao:{CHAVE: valor}}]   um deploy por Destino
+#
+# Execução SEQUENCIAL por `ordem`: o deploy do Destino N só começa depois do deploy E do smoke
+# do Destino N-1 passarem (o primeiro funciona como canário). Cada Destino faz o próprio
+# `rollout undo` se o rollout dele falhar; um Destino não desfaz o outro.
+#
+# A configuração do Destino vira variável do job do Destino, só estas chaves (as demais são
+# ignoradas com aviso: APP_TECHNOLOGY, DOTNET_APPS etc. continuam no GitLab):
+#   K8S_NAMESPACE KUBE_CONTEXT APP_URL SMOKE_EXTRA_URLS HEALTH_PATH K8S_OVERLAY_DIR
+#   ROLLOUT_TIMEOUT MIGRATION_TIMEOUT MIGRATION_SECRET MIGRATION_SECRET_KEY
+# Segredo nunca vem da Esteira: continua variável mascarada do GitLab.
+#
+# Saída: deploy-destinos.yml (o pipeline filho) e deploy-destinos.env (dotenv): APP_URL do
+# 1º Destino, para o DAST (ZAP) rodar uma vez só.
+#
+# O pipeline filho inclui deploy/kubernetes.yml e verify/smoke-test.yml na versão $TEMPLATE_REF
+# (a mesma do ci-execucao; trocar junto, ver "Publicar uma versão" no README).
+#
+# O gerador é testado por tools/tests/destinos/run.sh, que extrai o trecho entre os marcadores.
+.gerar-deploy-destinos:
+  stage: deploy
+  image: alpine:3.22
+  tags:
+    - $RUNNER_TAG
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - |
+      # >>> gerador
+      set -eu
+      Erro() { echo "[ERRO] $*"; exit 1; }
+      command -v jq >/dev/null 2>&1 || apk add --no-cache jq >/dev/null
+
+      IN="${DESTINOS_IN:-destinos.json}"
+      OUT="${DESTINOS_OUT:-deploy-destinos.yml}"
+      ENV_OUT="${DESTINOS_ENV:-deploy-destinos.env}"
+      PERMITIDAS="K8S_NAMESPACE KUBE_CONTEXT APP_URL SMOKE_EXTRA_URLS HEALTH_PATH K8S_OVERLAY_DIR ROLLOUT_TIMEOUT MIGRATION_TIMEOUT MIGRATION_SECRET MIGRATION_SECRET_KEY"
+
+      [ -f "$IN" ] || Erro "$IN ausente: o controlar-pipeline não entregou os Destinos"
+      jq -e '. == null or (type == "array" and all(.[];
+          type == "object"
+          and (.nome | type == "string")
+          and (.nome | test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$") and length <= 30)
+          and ((.configuracao // {}) | type == "object")
+          and all((.configuracao // {})[]; type == "number" or type == "boolean" or (type == "string" and (test("[\n\r]") | not)))))' \
+        "$IN" >/dev/null 2>&1 \
+        || Erro "destinos inválidos: esperado null ou lista de {nome (minúsculo, números e hífen, até 30), ordem, configuracao (chave→texto/número/booleano)}"
+
+      LISTA=$(jq -c 'if . == null then [{nome: "padrao", ordem: 1, configuracao: {}}] else sort_by(.ordem // 0) end' "$IN")
+      printf '%s' "$LISTA" | jq -e '(map(.nome) | unique | length) == length' >/dev/null \
+        || Erro "nome de Destino repetido"
+      QTD=$(printf '%s' "$LISTA" | jq 'length')
+
+      cat > "$OUT" <<'YAML'
+      # Gerado por gerar-deploy (não editar): um deploy por Destino, em sequência.
+      include:
+        - project: orchestration-ai/ai-pipeline/template-ci
+          ref: $TEMPLATE_REF
+          file:
+            - /deploy/kubernetes.yml
+            - /verify/smoke-test.yml
+
+      workflow:
+        rules:
+          - when: always
+
+      stages:
+        - deploy
+        - verify
+      YAML
+
+      if [ "$QTD" -eq 0 ]; then
+        cat >> "$OUT" <<'YAML'
+
+      deploy-pulado:
+        stage: deploy
+        image: alpine:3.22
+        tags:
+          - $RUNNER_TAG
+        script:
+          - echo "[INFO] Ambiente $PIPELINE_ENV sem Destino cadastrado na Esteira — deploy pulado"
+      YAML
+        echo "[INFO] Nenhum Destino: deploy pulado"
+      fi
+
+      PREV=""
+      for NOME in $(printf '%s' "$LISTA" | jq -r '.[].nome'); do
+        for K in $(printf '%s' "$LISTA" | jq -r --arg n "$NOME" --arg p "$PERMITIDAS" \
+            '.[] | select(.nome == $n) | (.configuracao // {}) | keys[] | select(. as $k | ($p | split(" ") | index($k)) == null)'); do
+          echo "[AVISO] Destino '$NOME': chave '$K' ignorada (no deploy por Destino só valem as de $PERMITIDAS)"
+        done
+        VARS=$(printf '%s' "$LISTA" | jq -r --arg n "$NOME" --arg p "$PERMITIDAS" '
+          .[] | select(.nome == $n) | (.configuracao // {}) | to_entries[]
+          | select(.key as $k | ($p | split(" ") | index($k)) != null)
+          | "    \(.key): \(.value | tostring | gsub("\\$"; "$$") | @json)"')
+        {
+          echo ""
+          echo "deploy-$NOME:"
+          echo "  extends: .deploy-kubernetes"
+          if [ -n "$PREV" ]; then
+            echo "  needs:"
+            echo "    - smoke-$PREV"
+          fi
+          echo "  retry:"
+          echo "    max: 1"
+          echo "    when:"
+          echo "      - runner_system_failure"
+          echo "      - stuck_or_timeout_failure"
+          echo "  variables:"
+          echo "    DESTINO: \"$NOME\""
+          [ -z "$VARS" ] || printf '%s\n' "$VARS"
+          echo ""
+          echo "smoke-$NOME:"
+          echo "  extends: .smoke-test"
+          echo "  needs:"
+          echo "    - deploy-$NOME"
+          echo "  variables:"
+          echo "    DESTINO: \"$NOME\""
+          [ -z "$VARS" ] || printf '%s\n' "$VARS"
+        } >> "$OUT"
+        echo "[INFO] Destino '$NOME': deploy-$NOME → smoke-$NOME${PREV:+ (depois de smoke-$PREV)}"
+        PREV="$NOME"
+      done
+
+      # DAST (ZAP) roda uma vez, contra o 1º Destino
+      echo "DESTINOS_QTD=$QTD" > "$ENV_OUT"
+      URL=$(printf '%s' "$LISTA" | jq -r '.[0].configuracao.APP_URL // empty')
+      [ -z "$URL" ] || echo "APP_URL=$URL" >> "$ENV_OUT"
+      echo "[INFO] $OUT gerado com $QTD Destino(s)"
+      # <<< gerador
+  artifacts:
+    expire_in: 7 days
+    paths:
+      - deploy-destinos.yml
+    reports:
+      dotenv: deploy-destinos.env
