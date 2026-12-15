@@ -82,7 +82,7 @@ spec:
             # Estado dos feature flags do Ambiente (<projeto>-features), escrito só pela Esteira.
             # optional: sem o ConfigMap, a imagem sobe com APP_FEATURES_JSON={} = tudo desligado.
             - configMapRef:
-                name: meu-projeto-features
+                name: esteira-features
                 optional: true
 
       # Aqui validam a vida desse pod
