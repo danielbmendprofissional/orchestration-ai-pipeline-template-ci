@@ -11,11 +11,11 @@ kind: Kustomization
 # alterados pelo overlay
 resources:
   - web.yaml
-# esse aqui é o labels adicionando esse part-of "meu-projeto" no metadata
+# esse aqui é o labels adicionando esse part-of "esteira" no metadata
 # do Workload e do Service.
 labels:
   - pairs:
-      app.kubernetes.io/part-of: meu-projeto
+      app.kubernetes.io/part-of: esteira
     # Isso é só para não incluir essa label em um selector existente dos
     # meus .yaml e manter no metadata
     includeSelectors: false

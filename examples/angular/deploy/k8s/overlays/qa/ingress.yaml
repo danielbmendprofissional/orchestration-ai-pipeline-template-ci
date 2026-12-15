@@ -25,7 +25,7 @@ spec:
   # tls liga o HTTPS para esse ingress
   tls:
       # aqui ficam os domínios que o certificado cobre
-    - hosts: [qa.meu-projeto.dev]
+    - hosts: [qa.esteira.dev]
       # aqui é o identificador (name) do secret onde o certificado
       # fica guardado, traefik vai procurar aqui
       secretName: web-tls
