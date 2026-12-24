@@ -35,7 +35,7 @@ variables:
   BUILD_RUNNER_TAG: "k8s-build"
   # Versão do template que o pipeline de deploy por Destino (gerado em runtime) inclui.
   # Trocar junto com os `ref:` (README, "Publicar uma versão").
-  TEMPLATE_REF: "v1.0.0"
+  TEMPLATE_VERSAO: "v1.0.0"
 
 stages:
   - build
@@ -190,13 +190,16 @@ deploy:
     forward:
       pipeline_variables: true
   variables:
-    RUNNER_TAG: $RUNNER_TAG
-    TEMPLATE_REF: $TEMPLATE_REF
-    PIPELINE_PROCESS: $PIPELINE_PROCESS
-    PIPELINE_ENV: $PIPELINE_ENV
-    PIPELINE_TAG: $PIPELINE_TAG
-    FLAGS_ESTADO: $FLAGS_ESTADO
-    IMAGE_REFS: $IMAGE_REFS
+    # Nomes diferentes dos de origem de propósito: `X: $X` em job de trigger, quando X também chega
+    # como variável de pipeline, é "circular variable reference" no GitLab. O pipeline gerado
+    # (deploy/destinos.yml) devolve cada FWD_X ao nome original.
+    TEMPLATE_REF: $TEMPLATE_VERSAO
+    FWD_RUNNER_TAG: $RUNNER_TAG
+    FWD_PIPELINE_PROCESS: $PIPELINE_PROCESS
+    FWD_PIPELINE_ENV: $PIPELINE_ENV
+    FWD_PIPELINE_TAG: $PIPELINE_TAG
+    FWD_FLAGS_ESTADO: $FLAGS_ESTADO
+    FWD_IMAGE_REFS: $IMAGE_REFS
 
 # ============================================================
 # = VERIFICAÇÃO PÓS-DEPLOY

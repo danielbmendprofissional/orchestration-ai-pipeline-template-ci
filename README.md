@@ -266,7 +266,7 @@ O pipeline do **próprio** repositório do template (`.gitlab-ci.yml`) publica `
 
 ## Publicar uma versão do template
 
-1. Trocar a versão em **todas** as referências: `ref: vX.Y.Z` nos `include`, `TEMPLATE_REF` no `ci-execucao.yml` e o default de `SECURITY_SCANNER_IMAGE`/`OPENGREP_IMAGE` (`grep -rn "v1.0.0" --include=*.yml .`).
+1. Trocar a versão em **todas** as referências: `ref: vX.Y.Z` nos `include`, `TEMPLATE_VERSAO` no `ci-execucao.yml` e o default de `SECURITY_SCANNER_IMAGE`/`OPENGREP_IMAGE` (`grep -rn "v1.0.0" --include=*.yml .`).
 2. Commit em `main`, tag `vX.Y.Z` (o template mantém o "v"; o "sem v" é das versões das **aplicações**), push da tag.
 3. O pipeline do próprio repo (`.gitlab-ci.yml`) confere que as referências batem com a tag e publica `security-scanner` e `opengrep` no registry.
 4. Projetos atualizam o `ref` quando decidirem. A `v1.0.0` só existe depois de a tag ser criada.

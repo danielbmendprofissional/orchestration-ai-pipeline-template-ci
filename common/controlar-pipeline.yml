@@ -43,7 +43,7 @@
       rm -f context.env resposta.json destinos.json || true
       echo "[INFO] Iniciando controle de pipeline"
 
-      Def() { echo "${1}=${2}" >> context.env; }
+      Def() { echo "${1}=${2}" >> context.env; echo "CTL_${1}=${2}" >> context.env; }
       Erro() { echo "[ERRO] $*"; exit 1; }
       Exige() {
         for v in "$@"; do
@@ -188,6 +188,7 @@
       echo "======================================"
       while IFS='=' read -r key value; do
         [ -z "$key" ] && continue
+        case "$key" in CTL_*) continue ;; esac
         printf "[INFO] %-20s: %s\n" "$key" "$value"
       done < context.env
   artifacts:
@@ -222,6 +223,7 @@
 
       DefineVariavel() {
         echo "${1}=$(printf "%s" "$2")" >> context.env
+        echo "CTL_${1}=$(printf "%s" "$2")" >> context.env
       }
 
       Exige() {
@@ -290,6 +292,7 @@
       echo "======================================"
       while IFS='=' read -r key value; do
         [ -z "$key" ] && continue
+        case "$key" in CTL_*) continue ;; esac
         printf "[INFO] %-20s: %s\n" "$key" "$value"
       done < context.env
   artifacts:

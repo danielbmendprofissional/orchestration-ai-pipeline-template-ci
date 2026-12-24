@@ -83,6 +83,14 @@
       stages:
         - deploy
         - verify
+
+      variables:
+        RUNNER_TAG: $FWD_RUNNER_TAG
+        PIPELINE_PROCESS: $FWD_PIPELINE_PROCESS
+        PIPELINE_ENV: $FWD_PIPELINE_ENV
+        PIPELINE_TAG: $FWD_PIPELINE_TAG
+        FLAGS_ESTADO: $FWD_FLAGS_ESTADO
+        IMAGE_REFS: $FWD_IMAGE_REFS
       YAML
 
       if [ "$QTD" -eq 0 ]; then

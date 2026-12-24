@@ -62,7 +62,7 @@ versao-consistente:
   script:
     - |
       set -eu
-      ERRADOS=$(grep -rnE "ref: v[0-9]|TEMPLATE_REF: \"v[0-9]|template-ci/(security-scanner|opengrep):v[0-9]" --include=*.yml . \
+      ERRADOS=$(grep -rnE "ref: v[0-9]|TEMPLATE_VERSAO: \"v[0-9]|template-ci/(security-scanner|opengrep):v[0-9]" --include=*.yml . \
         | grep -v "^./.gitlab-ci.yml" | grep -v "examples/" | grep -v -- "$CI_COMMIT_TAG" || true)
       if [ -n "$ERRADOS" ]; then
         echo "[ERRO] Referências de versão diferentes de $CI_COMMIT_TAG:"

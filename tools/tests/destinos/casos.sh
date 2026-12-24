@@ -50,6 +50,9 @@ yq e '.' "$Y" > /dev/null 2>&1 && passa "YAML válido" || falha "YAML válido"
 [ "$(yq e '.deploy-aws.retry.max' "$Y")" = "1" ] && passa "retry próprio por Destino" || falha "retry próprio por Destino"
 tem c3 'APP_URL=https://local.exemplo.dev' deploy-destinos.env && passa "APP_URL do 1º Destino vai para o ZAP" || falha "APP_URL do 1º Destino vai para o ZAP"
 [ "$(yq e '.include[0].ref' "$Y")" = '$TEMPLATE_REF' ] && passa "include usa \$TEMPLATE_REF" || falha "include usa \$TEMPLATE_REF"
+for V in RUNNER_TAG PIPELINE_PROCESS PIPELINE_ENV PIPELINE_TAG FLAGS_ESTADO IMAGE_REFS; do
+  [ "$(yq e ".variables.$V" "$Y")" = "\$FWD_$V" ] && passa "variables.$V devolve \$FWD_$V" || falha "variables.$V devolve \$FWD_$V"
+done
 
 echo "[caso 4] chave fora da lista permitida é ignorada com aviso"
 roda c4 '[{"nome":"local","ordem":1,"configuracao":{"ARGOCD_APP":"app-qa","APP_TECHNOLOGY":"dotnet","DOTNET_APPS":"api=src/Api.csproj"}}]'
