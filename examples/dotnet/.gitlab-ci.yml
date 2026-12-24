@@ -3,14 +3,14 @@
 #   MeuProjeto.slnx
 #   src/MeuProjeto.Api/        → app "api"   (expõe /health)
 #   src/MeuProjeto.Worker/     → app "worker"
-#   src/MeuProjeto.Infra/      → migrations do EF Core (fora da v2.1.0: ver README, "Fora desta versão")
+#   src/MeuProjeto.Infra/      → migrations do EF Core (fora da v1.0.0: ver README, "Fora desta versão")
 #
 # Os manifests (base + overlays/<qa|production>) NÃO ficam neste repositório: ficam no repositório de deploy,
 # que o Argo CD observa. A pasta examples/dotnet/deploy/k8s é um modelo do que vai lá (ambiente não é branch).
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     file: /ci-template.yml
-    ref: v2.1.0
+    ref: v1.0.0
 
 variables:
   APP_TECHNOLOGY: dotnet
@@ -18,7 +18,7 @@ variables:
   # nome=projeto — o nome vira imagem ($CI_REGISTRY_IMAGE/api) e nome do Deployment
   DOTNET_APPS: "api=src/MeuProjeto.Api/MeuProjeto.Api.csproj worker=src/MeuProjeto.Worker/MeuProjeto.Worker.csproj"
   DOTNET_TESTS: "tests/MeuProjeto.UnitTests/MeuProjeto.UnitTests.csproj"
-  # migrations (EF_PROJECT/EF_STARTUP_PROJECT): fora da v2.1.0, o definir-kind reprova se EF_PROJECT estiver definido
+  # migrations (EF_PROJECT/EF_STARTUP_PROJECT): fora da v1.0.0, o definir-kind reprova se EF_PROJECT estiver definido
   HEALTH_PATH: /health          # convenção do ai-base (HealthChecks do .NET)
 
 # Variáveis do GRUPO: ARGOCD_SERVER e ARGOCD_AUTH_TOKEN (mascarada e protegida).

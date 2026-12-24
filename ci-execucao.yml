@@ -10,7 +10,7 @@
 # preview-destroy e limpeza. Ver README, "Fora desta versão".
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
-    ref: v2.1.0
+    ref: v1.0.0
     file:
       - /common/rules.yml
       - /common/nginx.yml
@@ -35,7 +35,7 @@ variables:
   BUILD_RUNNER_TAG: "k8s-build"
   # Versão do template que o pipeline de deploy por Destino (gerado em runtime) inclui.
   # Trocar junto com os `ref:` (README, "Publicar uma versão").
-  TEMPLATE_REF: "v2.1.0"
+  TEMPLATE_REF: "v1.0.0"
 
 stages:
   - build

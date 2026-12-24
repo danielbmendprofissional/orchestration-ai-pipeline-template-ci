@@ -2,9 +2,9 @@
 
 Template de CI/CD do GitLab para os projetos do **orquestracao-ai**: **.NET 10** e **Angular**, tudo em **container**, publicado em **Kubernetes** (k3s/k3d) por **GitOps com Argo CD**, com imagens no **Container Registry do GitLab**.
 
-Este README é o estado atual do template (não histórico). Ao mudar algo, atualize aqui. Modelo **trunk-based** (ADRs 0018 a 0025 da Esteira); versão atual `v2.1.0`.
+Este README é o estado atual do template (não histórico). Ao mudar algo, atualize aqui. Modelo **trunk-based** (ADRs 0018 a 0025 da Esteira); versão atual `v1.0.0`.
 
-**O que mudou na v2.1.0.** O CI roda em **runners do cluster, sem `privileged`**: a imagem é construída pelo **BuildKit rootless** (sem Docker), e o deploy **não usa mais `kubectl`**: o job grava o digest no repositório de deploy e o **Argo CD** aplica. O que dependia de Docker ou de `kubectl` ficou fora da versão: veja [Fora desta versão](#fora-desta-versão).
+**Como funciona na v1.0.0.** O CI roda em **runners do cluster, sem `privileged`**: a imagem é construída pelo **BuildKit rootless** (sem Docker), e o deploy **não usa mais `kubectl`**: o job grava o digest no repositório de deploy e o **Argo CD** aplica. O que dependia de Docker ou de `kubectl` ficou fora da versão: veja [Fora desta versão](#fora-desta-versão).
 
 ```
 ci-template (pai)                          ci-execucao (filho) — os jobs dependem do PIPELINE_PROCESS
@@ -31,7 +31,7 @@ ci-template (pai)                          ci-execucao (filho) — os jobs depen
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     file: /ci-template.yml
-    ref: v2.1.0          # sempre uma tag, nunca main
+    ref: v1.0.0          # sempre uma tag, nunca main
 
 variables:
   APP_TECHNOLOGY: dotnet # angular, ou "dotnet angular" (monorepo)
@@ -239,7 +239,7 @@ Com `FECHAR_FATIA_ENABLED: "true"`, o push na `main` (o merge de uma MR, feito p
 
 ## Fora desta versão
 
-O template antigo usava Docker-in-Docker (`privileged`) e `kubectl` no cluster. Na plataforma, o runner não tem privilégio e **nada fora do Argo CD mexe no cluster**. O que dependia disso saiu da v2.1.0. Cada item reprova com mensagem clara (não passa em silêncio) e precisa de um caminho que passe pelo Argo antes de voltar. Os arquivos `deploy/flags.yml` e `deploy/preview.yml` continuam no repositório como referência, mas o `ci-execucao.yml` não os inclui.
+O desenho anterior do template usava Docker-in-Docker (`privileged`) e `kubectl` no cluster. Na plataforma, o runner não tem privilégio e **nada fora do Argo CD mexe no cluster**. O que dependia disso saiu da v1.0.0. Cada item reprova com mensagem clara (não passa em silêncio) e precisa de um caminho que passe pelo Argo antes de voltar. Os arquivos `deploy/flags.yml` e `deploy/preview.yml` continuam no repositório como referência, mas o `ci-execucao.yml` não os inclui.
 
 | O que | Por que saiu | Como reprova |
 |---|---|---|
@@ -266,10 +266,10 @@ O pipeline do **próprio** repositório do template (`.gitlab-ci.yml`) publica `
 
 ## Publicar uma versão do template
 
-1. Trocar a versão em **todas** as referências: `ref: vX.Y.Z` nos `include`, `TEMPLATE_REF` no `ci-execucao.yml` e o default de `SECURITY_SCANNER_IMAGE`/`OPENGREP_IMAGE` (`grep -rn "v2.1.0" --include=*.yml .`).
+1. Trocar a versão em **todas** as referências: `ref: vX.Y.Z` nos `include`, `TEMPLATE_REF` no `ci-execucao.yml` e o default de `SECURITY_SCANNER_IMAGE`/`OPENGREP_IMAGE` (`grep -rn "v1.0.0" --include=*.yml .`).
 2. Commit em `main`, tag `vX.Y.Z` (o template mantém o "v"; o "sem v" é das versões das **aplicações**), push da tag.
 3. O pipeline do próprio repo (`.gitlab-ci.yml`) confere que as referências batem com a tag e publica `security-scanner` e `opengrep` no registry.
-4. Projetos atualizam o `ref` quando decidirem. A `v2.1.0` só existe depois de a tag ser criada.
+4. Projetos atualizam o `ref` quando decidirem. A `v1.0.0` só existe depois de a tag ser criada.
 
 ## Estrutura
 
@@ -280,7 +280,7 @@ review/        gate de code review em feature/* e hotfix/* e fechamento da fatia
 build/ test/   .NET e Angular (+ build do preview, hoje sem uso)
 image/         build da imagem com BuildKit rootless (modo `fluxo`)
 security/      trivy, opengrep, checkov, betterleaks, gate, zap (ativo e passivo)
-deploy/        kubernetes (GitOps: digest no repo de deploy + espera do Argo), destinos (deploy por Destino); flags e preview ficam fora da v2.1.0
+deploy/        kubernetes (GitOps: digest no repo de deploy + espera do Argo), destinos (deploy por Destino); flags e preview ficam fora da v1.0.0
 verify/        smoke-test (só leitura)
 tools/         security-scanner (CLI .NET: scan local + aggregate/gate) e opengrep (imagem)
 examples/      consumo .NET, Angular e monorepo, nginx, kustomize, .security-ignore
@@ -293,6 +293,6 @@ docs/          pipeline trunk-based e contrato v2 com a Esteira
 2. **report-api / `esteira-gate` / `esteira-resultado`**: o gate já gera `consolidated.json`; falta o envio das Análises à Esteira (ADR-0008).
 3. **Primeiro teste ponta a ponta no GitLab real**: o build (BuildKit no runner `k8s-build`), o digest, o commit no repo de deploy e a espera do Argo foram provados numa pipeline de teste do `esteira-api`. O encadeamento completo do template (trigger, ref `fluxo/<id>`, dotenv entre jobs, `id_token`, variáveis com escopo de ambiente, pipeline por Destino) ainda não rodou no gitlab.com com esta versão.
 4. **ZAP e smoke contra o cluster**: o runner geral só sai para a internet na 443 (sem as redes privadas) e a NetworkPolicy do `app-esteira-qa` bloqueia a entrada vinda do namespace do runner. Falta uma regra de saída (runner) e de entrada (app) por destino antes de o smoke e o ZAP funcionarem no qa.
-5. **Digest do ZAP** (`ZAP_IMAGE`): pinar ao publicar a v2.1.0.
+5. **Digest do ZAP** (`ZAP_IMAGE`): pinar ao publicar a v1.0.0.
 6. **Jobs como UID 1000**: build, testes, Trivy, Opengrep, Checkov, BetterLeaks, gate e ZAP agora rodam sem root, com seccomp padrão, `drop ALL` e rede só na 443. Os que só trocaram `apk add` por uma imagem com as ferramentas estão validados; os demais ainda precisam rodar no runner real para confirmar que não dependem de root.
 7. **`promocao`, `rollback`, flags, migrations, rótulo e preview**: ver [Fora desta versão](#fora-desta-versão).

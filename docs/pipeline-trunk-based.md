@@ -1,6 +1,6 @@
 # Pipeline trunk-based: processos, ordem e regras
 
-> **v2.1.0:** neste template só existem os processos `mr`, `main` e `fluxo`. Os demais (`promocao`, `liberacao`, `flag`, `rollback`, `rotulo`, `preview`, `preview-destroy`, `limpeza`) descrevem o desenho completo, mas estão **fora desta versão** (reprovam no `controlar-pipeline`). Motivo e lista: README, "Fora desta versão".
+> **v1.0.0:** neste template só existem os processos `mr`, `main` e `fluxo`. Os demais (`promocao`, `liberacao`, `flag`, `rollback`, `rotulo`, `preview`, `preview-destroy`, `limpeza`) descrevem o desenho completo, mas estão **fora desta versão** (reprovam no `controlar-pipeline`). Motivo e lista: README, "Fora desta versão".
 
 Substitui `fluxo-de-tags.md` (modelo antigo `dev → qa → hml → main` com tags `vX.Y.Z-rcN`, que **não existe mais**).
 Decisões de origem: ADRs 0018 a 0025 da Esteira (`ai-pipeline/esteira/docs/adr/`).

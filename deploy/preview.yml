@@ -1,5 +1,5 @@
 # ============================================================
-# =  NÃO INCLUÍDO NA v2.1.0 (fora desta versão do template)
+# =  NÃO INCLUÍDO NA v1.0.0 (fora desta versão do template)
 # ============================================================
 # Este arquivo usa kubectl direto no cluster, e nada fora do Argo CD mexe no cluster.
 # O ci-execucao.yml não o inclui mais. Fica aqui como referência para quando houver um caminho por GitOps.

@@ -12,7 +12,7 @@
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     file: /ci-template.yml
-    ref: v2.1.0
+    ref: v1.0.0
 
 variables:
   APP_TECHNOLOGY: "dotnet angular"
@@ -21,7 +21,7 @@ variables:
   DOTNET_SOLUTION: backend/MeuProjeto.slnx
   DOTNET_APPS: "api=backend/src/MeuProjeto.Api/MeuProjeto.Api.csproj"
   DOTNET_TESTS: "backend/tests/MeuProjeto.UnitTests/MeuProjeto.UnitTests.csproj"
-  # migrations (EF_PROJECT/EF_STARTUP_PROJECT): fora da v2.1.0, o definir-kind reprova se EF_PROJECT estiver definido
+  # migrations (EF_PROJECT/EF_STARTUP_PROJECT): fora da v1.0.0, o definir-kind reprova se EF_PROJECT estiver definido
 
   # Angular — ANGULAR_DIST_PATH é relativo ao ANGULAR_WORKDIR
   ANGULAR_WORKDIR: frontend
