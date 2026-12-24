@@ -5,7 +5,7 @@
 # O projeto não precisa de arquivo nenhum. Se precisar ajustar, cria
 # <ANGULAR_WORKDIR>/nginx/ajustes.conf com blocos #@section / #@extra / #@end.
 #
-# Roda dentro do job `image` (alpine/busybox, sem envsubst): só MONTA texto.
+# Roda dentro do job `build-image` (alpine/busybox, sem envsubst): só MONTA texto.
 # O envsubst que troca ${VARIAVEL} roda no START do container (imagem oficial do nginx),
 # por isso a mesma imagem serve qa/hml/produção:
 #   .ci-nginx/app.conf.template              → /etc/nginx/conf.d/app.conf

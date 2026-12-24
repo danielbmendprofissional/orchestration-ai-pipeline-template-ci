@@ -8,7 +8,7 @@
 #
 # Roda nos runners do cluster (sem privileged):
 #   k8s-linux  → checagens (UID 1000, sem root; por isso nada de `apk add`)
-#   k8s-build  → build das imagens com BuildKit rootless (mesmo desenho do job `image` do template)
+#   k8s-build  → build das imagens com BuildKit rootless (mesmo desenho do job `build-image` do template)
 
 variables:
   RUNNER_TAG: "k8s-linux"

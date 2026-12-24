@@ -77,7 +77,7 @@ test-angular:
 # ============================================================
 # = IMAGEM (Artefato por SHA; build uma vez, no fluxo)
 # ============================================================
-image:
+build-image:
   extends: .image
   needs:
     - job: build-dotnet
@@ -129,7 +129,7 @@ security-betterleaks:
 security-trivy-image:
   extends: .trivy-image
   needs:
-    - job: image
+    - job: build-image
       artifacts: true
   rules:
     - !reference [.rules-security-image, rules]
@@ -175,7 +175,7 @@ deploy:
   needs:
     - job: gerar-deploy
       artifacts: true
-    - job: image
+    - job: build-image
       artifacts: true
     - job: security-gate
       artifacts: false
