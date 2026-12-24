@@ -88,6 +88,14 @@ publicar-imagens:
   script:
     - |
       set -eu
+      # overlayfs no lugar do snapshotter `native` (cópia por camada: 70-100s para extrair uma base aspnet; com overlayfs, 5s).
+      # Só funciona com o estado do BuildKit em tmpfs: o runner k8s-build monta um emptyDir em memória aqui.
+      mkdir -p /tmp/.local/share/buildkit
+      if [ "$(stat -f -c %T /tmp/.local/share/buildkit 2>/dev/null)" = tmpfs ]; then
+        export BUILDKITD_FLAGS="--oci-worker-snapshotter=overlayfs"
+      else
+        echo "[AVISO] estado do BuildKit fora de tmpfs: usando o snapshotter native (muito mais lento)"
+      fi
       mkdir -p "$DOCKER_CONFIG"
       AUTH=$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_JOB_TOKEN" | base64 | tr -d '\n')
       printf '{"auths":{"%s":{"auth":"%s"}}}' "$CI_REGISTRY" "$AUTH" > "$DOCKER_CONFIG/config.json"
