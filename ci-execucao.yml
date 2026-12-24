@@ -3,18 +3,14 @@
 # ============================================================
 # Pipeline filho. O PIPELINE_PROCESS (decidido no controlar-pipeline) escolhe os jobs:
 #
-#   mr / main   build → test → scans de código → gate            (main: + imagem efêmera com health check)
-#   fluxo       build → image (push :SHA) → trivy → gate → deploy → smoke → ZAP ativo (qa)
-#   promocao    image (resolve) → trivy → gate → deploy → smoke → ZAP passivo (hml)
-#   liberacao   flag (liga em produção) → smoke (só leitura) → ZAP passivo
-#   flag        altera (ou só lê) os flags de um Ambiente
-#   rollback    image (resolve o SHA anterior) → deploy → smoke
-#   rotulo      aplica a versão X.Y.Z (sem "v") ao Artefato
-#   preview     build do front em modo preview → nginx no namespace `preview`
-#   preview-destroy / limpeza   apaga previews e tags descartáveis
+#   mr / main   build → test → scans de código → gate
+#   fluxo       build → image (BuildKit, push :SHA) → trivy → gate → deploy (GitOps + Argo) → smoke → ZAP ativo (qa)
+#
+# Fora desta versão (o controlar-pipeline reprova): promocao, liberacao, flag, rollback, rotulo, preview,
+# preview-destroy e limpeza. Ver README, "Fora desta versão".
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
-    ref: v1.0.0
+    ref: v2.1.0
     file:
       - /common/rules.yml
       - /common/nginx.yml
@@ -31,15 +27,15 @@ include:
       - /security/zap.yml
       - /deploy/kubernetes.yml
       - /deploy/destinos.yml
-      - /deploy/flags.yml
-      - /deploy/preview.yml
       - /verify/smoke-test.yml
 
 variables:
-  RUNNER_TAG: "self-hosted"
+  # Runner geral do cluster (jobs sem exceção de segurança) e runner só de build (BuildKit).
+  RUNNER_TAG: "k8s-linux"
+  BUILD_RUNNER_TAG: "k8s-build"
   # Versão do template que o pipeline de deploy por Destino (gerado em runtime) inclui.
   # Trocar junto com os `ref:` (README, "Publicar uma versão").
-  TEMPLATE_REF: "v1.0.0"
+  TEMPLATE_REF: "v2.1.0"
 
 stages:
   - build
@@ -62,11 +58,6 @@ build-angular:
   extends: .build-angular
   rules:
     - !reference [.rules-build-angular, rules]
-
-build-angular-preview:
-  extends: .build-angular-preview
-  rules:
-    - !reference [.rules-build-angular-preview, rules]
 
 # ============================================================
 # = TEST
@@ -93,9 +84,6 @@ image:
       artifacts: true
       optional: true
     - job: build-angular
-      artifacts: true
-      optional: true
-    - job: build-angular-preview
       artifacts: true
       optional: true
     - job: test-dotnet
@@ -166,12 +154,13 @@ security-gate:
     - !reference [.rules-security-gate, rules]
 
 # ============================================================
-# = DEPLOY / FLAGS / PREVIEW
+# = DEPLOY (GitOps)
 # ============================================================
 # Deploy por Destino: o gerar-deploy lê os Destinos que a Esteira devolveu no esteira-abrir
 # (destinos.json, da pipeline mãe) e escreve um pipeline filho com um deploy+smoke por Destino,
 # em sequência (deploy/destinos.yml). O `deploy` o dispara; strategy: depend faz a mãe refletir
 # o resultado. Sem Destinos na resposta da Esteira, gera um deploy só, com as variáveis do GitLab.
+# Cada deploy grava o digest no repositório de deploy e espera o Argo CD (deploy/kubernetes.yml).
 gerar-deploy:
   extends: .gerar-deploy-destinos
   needs:
@@ -209,47 +198,13 @@ deploy:
     FLAGS_ESTADO: $FLAGS_ESTADO
     IMAGE_REFS: $IMAGE_REFS
 
-flag:
-  extends: .apply-flags
-  needs: []
-  rules:
-    - !reference [.rules-flag, rules]
-
-preview-deploy:
-  extends: .preview-deploy
-  needs:
-    - job: image
-      artifacts: true
-  rules:
-    - !reference [.rules-preview, rules]
-
-preview-destroy:
-  extends: .preview-destroy
-  needs: []
-  rules:
-    - !reference [.rules-preview-destroy, rules]
-
-registry-limpeza:
-  extends: .registry-limpeza
-  needs: []
-  rules:
-    - !reference [.rules-registry-limpeza, rules]
-
 # ============================================================
 # = VERIFICAÇÃO PÓS-DEPLOY
 # ============================================================
-# Smoke do deploy (fluxo, promocao, rollback) roda no pipeline por Destino (um por Destino).
-# Este aqui só cobre a Liberação, que liga flags e não faz deploy.
-smoke-test:
-  extends: .smoke-test
-  needs:
-    - job: flag
-      optional: true
-  rules:
-    - !reference [.rules-smoke-test, rules]
+# Smoke do deploy roda no pipeline por Destino (um por Destino), gerado por deploy/destinos.yml.
 
-# ZAP roda uma vez, contra o APP_URL do 1º Destino (dotenv do gerar-deploy); na Liberação,
-# contra o APP_URL do ambiente. Espera o deploy de todos os Destinos.
+# ZAP roda uma vez, contra o APP_URL do 1º Destino (dotenv do gerar-deploy).
+# Espera o deploy de todos os Destinos.
 dast-zap:
   extends: .zap-scan
   needs:
@@ -257,8 +212,6 @@ dast-zap:
       optional: true
     - job: gerar-deploy
       artifacts: true
-      optional: true
-    - job: smoke-test
       optional: true
   rules:
     - !reference [.rules-dast, rules]

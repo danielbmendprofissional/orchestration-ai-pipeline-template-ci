@@ -16,7 +16,10 @@
 # como variável mascarada do projeto — o CI_JOB_TOKEN não cria MR.
 .verify-code-review:
   stage: review
-  image: alpine:3.22
+  # alpine/k8s: tem jq e git (o job roda como UID 1000, sem `apk add`)
+  image:
+    name: alpine/k8s:1.37.1
+    entrypoint: [""]
   tags:
     - $RUNNER_TAG
   timeout: 5 minutes
@@ -31,7 +34,6 @@
         exit 1
       fi
 
-      apk add --no-cache jq git >/dev/null
       REVIEWED_SHA=$(jq -r '.commit // empty' "$PROOF")
       if [ "$REVIEWED_SHA" = "$CI_COMMIT_SHA" ]; then
         echo "[INFO] Code review OK para $CI_COMMIT_SHA"

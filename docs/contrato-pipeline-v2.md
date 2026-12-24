@@ -1,5 +1,7 @@
 # Contrato do pipeline com a Esteira — `/api/pipeline/v2`
 
+> **v2.1.0:** só o processo `fluxo` chama o `esteira-abrir` neste template. Os outros processos deste contrato estão fora da versão (README, "Fora desta versão").
+
 Status: **definição do lado do template** (2026-11-16). O `template-ci` já implementa o cliente; a `esteira-api` ainda precisa implementar o servidor (specs `E*`). A v1 (ADR-0013) segue aceita pela Esteira enquanto houver repositórios no modelo antigo; a v2 muda a semântica de `esteira-abrir` (anexa o Artefato a uma **Entrega já aberta**, em vez de registrar um deploy novo), troca "candidata" por "Artefato" e acrescenta o campo `fatia` e os processos novos.
 
 Autenticação: `id_token` do GitLab (OIDC) do job, no cabeçalho `Authorization: Bearer`, audiência `ESTEIRA_AUDIENCE` (default `esteira`). ADR-0008. Fail-closed: qualquer resposta diferente de `200` reprova o pipeline.

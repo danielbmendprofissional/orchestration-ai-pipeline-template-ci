@@ -2,11 +2,13 @@
 # Estrutura esperada no repositório:
 #   package.json / package-lock.json / angular.json
 #   nginx/ajustes.conf  (OPCIONAL — sem ele vale o nginx padrão do template; modelo em examples/angular/nginx)
-#   deploy/k8s/base + deploy/k8s/overlays/<qa|hml|production>   (não existe overlay dev: ambiente não é branch)
+#
+# Os manifests (base + overlays/<qa|production>) NÃO ficam neste repositório: ficam no repositório de deploy,
+# que o Argo CD observa. A pasta examples/angular/deploy/k8s é um modelo do que vai lá (ambiente não é branch).
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     file: /ci-template.yml
-    ref: v1.0.0
+    ref: v2.1.0
 
 variables:
   APP_TECHNOLOGY: angular
@@ -16,11 +18,10 @@ variables:
   TEST_COMMAND: test:ci          # script sem watch; vazio = sem job de teste
   HEALTH_PATH: /healthz
 
-# Variáveis por ambiente (GitLab → Settings → CI/CD → Variables, com Environment scope):
-#   KUBE_CONTEXT   meu-grupo/meu-projeto:esteira-nao-prod (qa, hml)  ·  ...:esteira-prd-local (production)
-#   K8S_NAMESPACE  qa | hml (cluster esteira-nao-prod) · o da produção (cluster esteira-prd-local)
-#   APP_URL        https://qa.meu-projeto.dev
-# Variáveis do projeto (preview estático e Esteira):
-#   BUILD_COMMAND build · PREVIEW_BUILD_COMMAND build:preview (script de preview, sessão e dados falsos)
+# Variáveis do GRUPO: ARGOCD_SERVER e ARGOCD_AUTH_TOKEN (mascarada e protegida).
+# Variáveis por ambiente (GitLab → Settings → CI/CD → Variables, com Environment scope qa | production):
+#   ARGOCD_APP          meu-front-qa
+#   DEPLOY_OVERLAY_DIR  apps/meu-projeto/web/overlays   (o deploy de qa grava em apps/meu-projeto/web/overlays/qa)
+#   APP_URL             https://qa.meu-projeto.dev
+# Variáveis do projeto (Esteira):
 #   ESTEIRA_URL    URL da Esteira (obrigatória para publicar; fail-closed) · ESTEIRA_AUDIENCE esteira
-#   PREVIEW_KUBE_CONTEXT, PREVIEW_DOMAIN  (cluster esteira-nao-prod, namespace preview)

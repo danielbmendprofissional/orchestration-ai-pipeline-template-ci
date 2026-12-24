@@ -1,4 +1,11 @@
 # ============================================================
+# =  NÃO INCLUÍDO NA v2.1.0 (fora desta versão do template)
+# ============================================================
+# Este arquivo usa kubectl direto no cluster, e nada fora do Argo CD mexe no cluster.
+# O ci-execucao.yml não o inclui mais. Fica aqui como referência para quando houver um caminho por GitOps.
+# Ver README, "Fora desta versão".
+
+# ============================================================
 # =               TEMPLATE PREVIEW ESTÁTICO (FRONT)
 # ============================================================
 # Review leve (ADR-0022, ADR-0025): o botão "Abrir review" da Esteira dispara o processo

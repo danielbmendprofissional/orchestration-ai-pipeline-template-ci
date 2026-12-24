@@ -1,5 +1,7 @@
 # Pipeline trunk-based: processos, ordem e regras
 
+> **v2.1.0:** neste template só existem os processos `mr`, `main` e `fluxo`. Os demais (`promocao`, `liberacao`, `flag`, `rollback`, `rotulo`, `preview`, `preview-destroy`, `limpeza`) descrevem o desenho completo, mas estão **fora desta versão** (reprovam no `controlar-pipeline`). Motivo e lista: README, "Fora desta versão".
+
 Substitui `fluxo-de-tags.md` (modelo antigo `dev → qa → hml → main` com tags `vX.Y.Z-rcN`, que **não existe mais**).
 Decisões de origem: ADRs 0018 a 0025 da Esteira (`ai-pipeline/esteira/docs/adr/`).
 
@@ -24,7 +26,7 @@ Só existem `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch.** O Art
 | Processo | Jobs | Efeito |
 |---|---|---|
 | `mr` | build, testes, scans de código, gate (**só avisa**) | a MR já nasce testada; nada é publicado |
-| `main` | build, testes, scans de código, gate (**bloqueia**), imagem **efêmera** + health check | sem push no registry, sem deploy, sem Artefato oficial. `main` vermelha = a Esteira não abre Entrega |
+| `main` | build, testes, scans de código, gate (**bloqueia**), sem imagem | sem push no registry, sem deploy, sem Artefato oficial. `main` vermelha = a Esteira não abre Entrega |
 | `fluxo` | build, imagem (`:SHA`), trivy da imagem, gate, deploy, smoke, ZAP **ativo** (qa), gate do DAST | Artefato oficial + deploy no `qa`. Com Atalho (hotfix, ordem superior) vai direto a produção |
 | `promocao` | imagem (resolve), trivy, gate, deploy, smoke, ZAP **passivo** (hml) | o **mesmo** Artefato, por digest, em hml ou produção. Produção sobe com **todos os flags desligados** |
 | `liberacao` | flag, smoke (só leitura), ZAP passivo | liga os flags das Fatias escolhidas em produção, uma vez para o conjunto |

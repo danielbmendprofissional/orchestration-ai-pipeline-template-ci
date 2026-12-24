@@ -3,12 +3,14 @@
 #   MeuProjeto.slnx
 #   src/MeuProjeto.Api/        → app "api"   (expõe /health)
 #   src/MeuProjeto.Worker/     → app "worker"
-#   src/MeuProjeto.Infra/      → migrations do EF Core
-#   deploy/k8s/base + deploy/k8s/overlays/<qa|hml|production>   (não existe overlay dev: ambiente não é branch)
+#   src/MeuProjeto.Infra/      → migrations do EF Core (fora da v2.1.0: ver README, "Fora desta versão")
+#
+# Os manifests (base + overlays/<qa|production>) NÃO ficam neste repositório: ficam no repositório de deploy,
+# que o Argo CD observa. A pasta examples/dotnet/deploy/k8s é um modelo do que vai lá (ambiente não é branch).
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     file: /ci-template.yml
-    ref: v1.0.0
+    ref: v2.1.0
 
 variables:
   APP_TECHNOLOGY: dotnet
@@ -16,15 +18,13 @@ variables:
   # nome=projeto — o nome vira imagem ($CI_REGISTRY_IMAGE/api) e nome do Deployment
   DOTNET_APPS: "api=src/MeuProjeto.Api/MeuProjeto.Api.csproj worker=src/MeuProjeto.Worker/MeuProjeto.Worker.csproj"
   DOTNET_TESTS: "tests/MeuProjeto.UnitTests/MeuProjeto.UnitTests.csproj"
-  # migrations: sem estas duas, nada de migrator
-  EF_PROJECT: src/MeuProjeto.Infra/MeuProjeto.Infra.csproj
-  EF_STARTUP_PROJECT: src/MeuProjeto.Api/MeuProjeto.Api.csproj
+  # migrations (EF_PROJECT/EF_STARTUP_PROJECT): fora da v2.1.0, o definir-kind reprova se EF_PROJECT estiver definido
   HEALTH_PATH: /health          # convenção do ai-base (HealthChecks do .NET)
 
-# Variáveis por ambiente (GitLab → Settings → CI/CD → Variables, com Environment scope):
-#   KUBE_CONTEXT   meu-grupo/meu-projeto:esteira-nao-prod (qa, hml)  ·  ...:esteira-prd-local (production)
-#   K8S_NAMESPACE  qa | hml (cluster esteira-nao-prod) · o da produção (cluster esteira-prd-local)
-#   APP_URL        https://api.qa.meu-projeto.dev
-# Variáveis do projeto (Esteira e health check efêmero do merge na main):
+# Variáveis do GRUPO: ARGOCD_SERVER e ARGOCD_AUTH_TOKEN (mascarada e protegida).
+# Variáveis por ambiente (GitLab → Settings → CI/CD → Variables, com Environment scope qa | production):
+#   ARGOCD_APP          esteira-api-qa
+#   DEPLOY_OVERLAY_DIR  apps/esteira/api/overlays   (o deploy de qa grava em apps/esteira/api/overlays/qa)
+#   APP_URL             https://api.qa.meu-projeto.dev
+# Variáveis do projeto (Esteira):
 #   ESTEIRA_URL    URL da Esteira (obrigatória para publicar; fail-closed) · ESTEIRA_AUDIENCE esteira
-#   EPHEMERAL_HEALTH_PATH /health   (o container do merge na main precisa responder 2xx; vazio = só ficar de pé)

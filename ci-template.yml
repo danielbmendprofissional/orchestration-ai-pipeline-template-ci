@@ -10,7 +10,7 @@
 # push só roda CI. Ver README e docs/pipeline-trunk-based.md.
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
-    ref: v1.0.0
+    ref: v2.1.0
     file:
       - /common/controlar-pipeline.yml
       - /common/rules.yml
@@ -18,8 +18,10 @@ include:
       - /review/fechar-fatia.yml
 
 variables:
-  # Tag do runner self-hosted (executor Docker, privileged — o job de imagem usa docker:dind).
-  RUNNER_TAG: "self-hosted"
+  # Runners do cluster (executor Kubernetes, sem privileged): o geral (`k8s-linux`) roda todos os jobs,
+  # menos o build da imagem, que roda no runner só de build (`k8s-build`, BuildKit rootless).
+  RUNNER_TAG: "k8s-linux"
+  BUILD_RUNNER_TAG: "k8s-build"
   # Gate de code review em feature/* e hotfix/* (review/code-review.yml) — o projeto liga com "true".
   REVIEW_GATE_ENABLED: "false"
   # Fecha a fatia (mãe + filhas) quando a MR dela é mergeada na main (review/fechar-fatia.yml) — o projeto liga com "true"
@@ -103,13 +105,15 @@ disparar-execucao:
     include:
       - project: orchestration-ai/ai-pipeline/template-ci
         file: /ci-execucao.yml
-        ref: v1.0.0
+        ref: v2.1.0
     strategy: depend
     forward:
       pipeline_variables: true
   variables:
     # o filho busca o destinos.json (artifact do controlar-pipeline) por needs:pipeline
     PARENT_PIPELINE_ID: $CI_PIPELINE_ID
+    RUNNER_TAG: $RUNNER_TAG
+    BUILD_RUNNER_TAG: $BUILD_RUNNER_TAG
     PIPELINE_PROCESS: $PIPELINE_PROCESS
     PIPELINE_ENV: $PIPELINE_ENV
     PIPELINE_TAG: $PIPELINE_TAG

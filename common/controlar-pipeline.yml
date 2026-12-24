@@ -12,17 +12,12 @@
 #   mr                 push feature/*    build, testes, scans de código (gate só avisa)
 #                      ou hotfix/*
 #   main               push na main      build, testes, scans de código (gate bloqueia)
-#                                        e health check efêmero da imagem (sem push)
 #   fluxo              trigger do bot    Artefato oficial (imagem = SHA) + deploy no qa
 #                                        (ou direto em produção, só com Atalho registrado)
-#   promocao           trigger do bot    mesmo Artefato (por SHA) em hml ou produção
-#   liberacao          trigger do bot    liga os flags em produção + smoke + ZAP passivo
-#   flag               trigger do bot    altera (ou só lê) o estado dos flags de um Ambiente
-#   rollback           trigger do bot    redeploy do SHA anterior só no Ambiente afetado
-#   rotulo             trigger do bot    aplica a versão X.Y.Z (sem "v") ao Artefato
-#   preview            trigger do bot    preview estático do front no namespace `preview`
-#   preview-destroy    trigger do bot    apaga o preview de uma Fatia (merge ou MR fechada)
-#   limpeza            schedule          apaga previews vencidos e tags descartáveis do registry
+#
+# Fora desta versão do template (reprovam aqui, com mensagem clara): promocao, liberacao, flag,
+# rollback, rotulo, preview, preview-destroy e limpeza. Usavam Docker/kubectl no runner; ver o
+# README, "Fora desta versão".
 #
 # Nos processos do bot, ESTEIRA_URL é obrigatória: o `esteira-abrir` (contrato
 # /api/pipeline/v2, docs/contrato-pipeline-v2.md) recusa quando não há Entrega
@@ -30,9 +25,13 @@
 # (destinos.json, artifact lido pelo job gerar-deploy do ci-execucao; deploy/destinos.yml).
 # Repositórios da própria Esteira (ESTEIRA_FALLBACK=true) ficam fora do esquema:
 # promoção manual na tela do GitLab, sem `esteira-abrir` (ADR-0018, ADR-0025).
+#
+# Roda como UID 1000 (não-root, sem `apk add`): curl e jq vêm na imagem alpine/k8s.
 .controlar-pipeline:
   stage: controle
-  image: alpine:3.22
+  image:
+    name: alpine/k8s:1.37.1
+    entrypoint: [""]
   tags:
     - $RUNNER_TAG
   id_tokens:
@@ -86,12 +85,11 @@
               ;;
           esac
           case "$PROCESS" in
-            fluxo|promocao|liberacao|flag|rollback|rotulo|preview|preview-destroy|limpeza) ;;
-            *) Erro "PIPELINE_PROCESS '$PROCESS' inválido (fluxo, promocao, liberacao, flag, rollback, rotulo, preview, preview-destroy, limpeza)" ;;
+            fluxo) ;;
+            promocao|liberacao|flag|rollback|rotulo|preview|preview-destroy|limpeza)
+              Erro "o processo '$PROCESS' ainda não é suportado por esta versão do template (usava Docker/kubectl no runner). Hoje só existem mr, main e fluxo" ;;
+            *) Erro "PIPELINE_PROCESS '$PROCESS' inválido (hoje só 'fluxo' é suportado por trigger)" ;;
           esac
-          if [ "$PROCESS" = "limpeza" ] && [ "$SRC" != "schedule" ] && [ "$SRC" != "trigger" ]; then
-            Erro "o processo 'limpeza' roda por schedule (ou trigger do bot)"
-          fi
           ;;
         *)
           Erro "origem de pipeline '$SRC' não suportada"
@@ -121,46 +119,6 @@
           esac
           TAG="$FLUXO_SHA"
           ;;
-        promocao)
-          Exige ENTREGA_ID FLUXO_ID ARTEFATO_SHA PIPELINE_ENV
-          EhSha "$ARTEFATO_SHA" || Erro "ARTEFATO_SHA inválido (esperado: 40 hex)"
-          ENV_NAME="$PIPELINE_ENV"
-          case "$ENV_NAME" in hml|production) ;; *) Erro "promocao é para hml ou production; recebido: $ENV_NAME" ;; esac
-          TAG="$ARTEFATO_SHA"
-          ;;
-        liberacao)
-          Exige ENTREGA_ID
-          ENV_NAME=production
-          ;;
-        flag)
-          Exige ENTREGA_ID PIPELINE_ENV
-          ENV_NAME="$PIPELINE_ENV"
-          case "$ENV_NAME" in qa|hml|production) ;; *) Erro "Ambiente '$ENV_NAME' inválido (qa, hml, production)" ;; esac
-          ;;
-        rollback)
-          Exige PIPELINE_ENV ROLLBACK_SHA ROLLBACK_MOTIVO
-          EhSha "$ROLLBACK_SHA" || Erro "ROLLBACK_SHA inválido (esperado: 40 hex)"
-          ENV_NAME="$PIPELINE_ENV"
-          case "$ENV_NAME" in qa|hml|production) ;; *) Erro "Ambiente '$ENV_NAME' inválido (qa, hml, production)" ;; esac
-          TAG="$ROLLBACK_SHA"
-          ;;
-        rotulo)
-          Exige ARTEFATO_SHA PIPELINE_VERSION GITLAB_TOKEN
-          EhSha "$ARTEFATO_SHA" || Erro "ARTEFATO_SHA inválido (esperado: 40 hex)"
-          printf '%s' "$PIPELINE_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || Erro "PIPELINE_VERSION '$PIPELINE_VERSION' inválida: formato X.Y.Z, SEM o prefixo v"
-          TAG="$ARTEFATO_SHA"
-          ;;
-        preview)
-          Exige PREVIEW_FATIA
-          printf '%s' "$PREVIEW_FATIA" | grep -Eq '^[a-z]+[0-9]+[a-z]?(-l)?$' || Erro "PREVIEW_FATIA '$PREVIEW_FATIA' inválida (ex.: b2, ou b2-l na Fatia de limpeza; em minúsculo)"
-          case "${CI_COMMIT_BRANCH:-}" in feature/*) ;; *) Erro "o preview roda sobre a branch feature/* da Fatia, não '${CI_COMMIT_BRANCH:-?}'" ;; esac
-          TAG="preview-${PREVIEW_FATIA}-$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-7)"
-          ;;
-        preview-destroy)
-          Exige PREVIEW_FATIA
-          printf '%s' "$PREVIEW_FATIA" | grep -Eq '^[a-z]+[0-9]+[a-z]?(-l)?$' || Erro "PREVIEW_FATIA '$PREVIEW_FATIA' inválida (ex.: b2, ou b2-l na Fatia de limpeza; em minúsculo)"
-          ;;
-        limpeza) ;;
       esac
 
       # ------------------------------------------------------------
@@ -171,14 +129,13 @@
       # (Esteira antiga, ESTEIRA_FALLBACK=true, processo sem abrir): o deploy usa as variáveis do GitLab.
       DESTINOS=null
       case "$PROCESS" in
-        fluxo|promocao|liberacao|flag|rollback|rotulo)
+        fluxo)
           if [ "$FALLBACK" = "true" ]; then
             echo "[INFO] ESTEIRA_FALLBACK=true — repositório fora do esquema da Esteira, sem esteira-abrir"
             FLAGS_ESTADO="${FEATURE_FLAGS:-}"
           else
             [ -n "${ESTEIRA_URL:-}" ] || Erro "ESTEIRA_URL não definida: sem a Esteira não há como autorizar '$PROCESS' (fail-closed)"
             [ -n "${ESTEIRA_ID_TOKEN:-}" ] || Erro "id_token do GitLab ausente"
-            apk add --no-cache curl jq >/dev/null
             BODY=$(jq -n \
               --arg process "$PROCESS" --arg env "$ENV_NAME" \
               --arg entrega "${ENTREGA_ID:-}" --arg fluxo "${FLUXO_ID:-}" \
@@ -214,8 +171,6 @@
       ZAP_MODE=none
       case "$PROCESS:$ENV_NAME" in
         fluxo:qa) ZAP_MODE=active ;;
-        promocao:hml) ZAP_MODE=passive ;;
-        liberacao:production) ZAP_MODE=passive ;;
       esac
 
       printf '%s\n' "$DESTINOS" > destinos.json
@@ -298,9 +253,11 @@
                   ;;
               esac
             done
+            # Migrations rodavam como Job no cluster, por kubectl. Sem isso, a app subiria sem o schema:
+            # reprova aqui em vez de deixar passar (fail-closed). Ver README, "Fora desta versão".
             if [ -n "${EF_PROJECT:-}" ]; then
-              [ -n "${EF_STARTUP_PROJECT:-}" ] || { echo "[ERRO] EF_PROJECT definido sem EF_STARTUP_PROJECT"; exit 1; }
-              IMAGE_NAMES="$IMAGE_NAMES migrator"
+              echo "[ERRO] EF_PROJECT definido, mas migrations não rodam nesta versão do template (sem kubectl no CI). Tire EF_PROJECT e aplique as migrations por outro caminho"
+              exit 1
             fi
             BUILD_DOTNET=true
             ;;

@@ -1,41 +1,47 @@
 # ============================================================
-# =               TEMPLATE DEPLOY - KUBERNETES
+# =               TEMPLATE DEPLOY - KUBERNETES (GitOps)
 # ============================================================
-# Deploy via GitLab Agent for Kubernetes (o cluster abre conexão de saída pro
-# GitLab — nenhuma API do Kubernetes exposta, nenhum kubeconfig guardado no CI).
+# Quem aplica no cluster é o Argo CD, nunca o CI. Este job NÃO fala com o Kubernetes: ele grava o
+# digest da imagem no overlay do ambiente, no repositório de deploy (o que o Argo observa), e
+# espera o Argo sincronizar e a app ficar saudável.
 #
-# Roda nos processos `fluxo` (qa, ou produção com Atalho), `promocao` (hml, produção) e
-# `rollback` (só o Ambiente afetado). A aprovação humana é da Esteira, antes do disparo.
+# Roda nos processos `fluxo` (qa, ou produção com Atalho). `promocao` e `rollback` ficam fora desta
+# versão (precisam descobrir o digest de uma tag que já existe; ver README, "Fora desta versão").
+# A aprovação humana é da Esteira, antes do disparo.
 #
 # Sequência:
-#   0. flags: o estado dos flags do Ambiente (FLAGS_ESTADO, devolvido pela Esteira no
-#      esteira-abrir) vira o ConfigMap <projeto>-features. O estado do flag pertence ao
-#      AMBIENTE, não à imagem: subir um Artefato novo não liga nem desliga flag.
-#   1. migrations (só .NET com EF_PROJECT; nunca no rollback): Job no cluster rodando o
-#      efbundle, com a connection string lida de um Secret do próprio cluster
-#   2. kustomize: troca a imagem de cada app pelo digest e aplica o overlay do ambiente
-#   3. rollout status de cada Deployment — falhou, desfaz (rollout undo) e reprova
+#   1. clona o repositório de deploy com o job token (o mesmo do próprio job)
+#   2. `kustomize edit set image <app>=<repo>@<digest>` no overlay <DEPLOY_OVERLAY_DIR>/<PIPELINE_ENV>
+#   3. commit e push na branch do deploy (se o overlay já aponta para esse digest, não faz commit)
+#   4. Argo: `app get --refresh` e `app wait --sync --health` (token só de leitura, role do projeto)
+#   5. confere que a revisão sincronizada contém o commit que o job fez
 #
-# Banco é só pra frente: o rollback volta a imagem, não o schema. Migrations
-# precisam ser compatíveis com a versão anterior da app (expand/contract); um `contract`
-# invalida o rollback para versões anteriores a ele (a Esteira avisa ou bloqueia).
+# O que o job NÃO faz (ficou fora desta versão): flags por ambiente, migrations por Job no cluster,
+# rollout/rollback por kubectl. Se o projeto tem EF_PROJECT (migrations), o definir-kind já reprova.
 #
-# Variáveis com ESCOPO DE AMBIENTE (GitLab → Settings → CI/CD → Variables):
-#   KUBE_CONTEXT     contexto do agent, ex: meu-grupo/meu-projeto:qa. qa e hml apontam o
-#                    cluster `esteira-nao-prod`; production aponta o `esteira-prd-local`.
-#                    Não existe ambiente dev. Vazio = ambiente sem cluster → deploy pulado
-#   K8S_NAMESPACE    namespace da app no cluster (qa, hml; produção no outro cluster)
-#   APP_URL          URL pública do ambiente (environment url, smoke-test, ZAP)
+# Permissões que o job precisa (tudo configurado fora do template):
+#   - repositório de deploy: o job token do projeto tem escrita nele (allowlist + permissão adicional)
+#   - rede: o runner geral (k8s-linux) alcança o argocd-server (NetworkPolicy allow-egress-argocd-server)
+#
+# Variáveis do GRUPO (GitLab → Settings → CI/CD → Variables; ARGOCD_AUTH_TOKEN mascarada e protegida):
+#   ARGOCD_SERVER       host do Argo, sem https:// (ex: argocd-server.argocd.svc)
+#   ARGOCD_AUTH_TOKEN   token do papel `ci` do projeto Argo (só `applications, get`); vence, ver a doc do token
+#
+# Variáveis com ESCOPO DE AMBIENTE (ou do Destino, ver deploy/destinos.yml):
+#   ARGOCD_APP          nome da Application do ambiente no Argo (ex: esteira-api-qa)
+#   DEPLOY_OVERLAY_DIR  pasta, no repo de deploy, que tem uma subpasta por ambiente
+#                       (ex: apps/esteira/api/overlays → usa apps/esteira/api/overlays/qa)
+#   APP_URL             URL pública do ambiente (environment url, smoke-test, ZAP)
 #
 # Variáveis do projeto (defaults):
-#   K8S_OVERLAY_DIR      deploy/k8s/overlays  → aplica deploy/k8s/overlays/<PIPELINE_ENV>
-#   MIGRATION_SECRET     <CI_PROJECT_NAME>-db (Secret com a connection string)
-#   MIGRATION_SECRET_KEY connection
-#   ROLLOUT_TIMEOUT      5m
-#   MIGRATION_TIMEOUT    600 (segundos)
+#   DEPLOY_REPO         orchestration-ai/ai-pipeline/deploy (caminho do repo de deploy no GitLab)
+#   DEPLOY_REPO_URL     URL completa do repo; vazia = https://gitlab-ci-token:<job token>@<servidor>/<DEPLOY_REPO>.git
+#   DEPLOY_BRANCH       main (a branch que o Argo observa)
+#   ARGOCD_TIMEOUT      300 (segundos de espera pelo Argo)
+#   ARGOCD_INSECURE     true (o argocd-server do cluster usa certificado autoassinado)
 #
-# Nos manifests, a imagem de cada app é referenciada só pelo nome (ex: "image: api")
-# e o Deployment tem o mesmo nome da app — é assim que o kustomize sabe o que trocar.
+# Nos manifests do deploy, a imagem de cada app é referenciada só pelo nome (ex: "image: api")
+# e o overlay troca pelo digest: é assim que o kustomize sabe o que trocar.
 .deploy-kubernetes:
   stage: deploy
   image:
@@ -49,163 +55,115 @@
     name: $PIPELINE_ENV
     url: $APP_URL
   variables:
-    K8S_OVERLAY_DIR: deploy/k8s/overlays
-    MIGRATION_SECRET: $CI_PROJECT_NAME-db
-    MIGRATION_SECRET_KEY: connection
-    ROLLOUT_TIMEOUT: 5m
-    MIGRATION_TIMEOUT: "600"
+    # O job não precisa do código da app: o que ele muda está no repo de deploy
+    GIT_STRATEGY: none
+    # O UID 1000 não tem HOME gravável (git e argocd gravam config no HOME)
+    HOME: /tmp
+    DEPLOY_REPO: orchestration-ai/ai-pipeline/deploy
+    DEPLOY_BRANCH: main
+    ARGOCD_TIMEOUT: "300"
+    ARGOCD_INSECURE: "true"
   script:
     - |
       set -eu
+      Erro() { echo "[ERRO] $*"; exit 1; }
 
-      if [ -z "${KUBE_CONTEXT:-}" ]; then
-        echo "[INFO] KUBE_CONTEXT não definido para o ambiente '$PIPELINE_ENV' — sem cluster, deploy pulado"
-        exit 0
-      fi
-      if [ -z "${K8S_NAMESPACE:-}" ]; then
-        echo "[ERRO] K8S_NAMESPACE não definido para o ambiente '$PIPELINE_ENV'"
-        exit 1
-      fi
-      if [ -z "${IMAGE_REFS:-}" ]; then
-        echo "[ERRO] IMAGE_REFS ausente — o dotenv do job de imagem não chegou"
-        exit 1
-      fi
+      for v in ARGOCD_APP DEPLOY_OVERLAY_DIR ARGOCD_SERVER ARGOCD_AUTH_TOKEN; do
+        [ -n "$(printenv "$v" || true)" ] || Erro "variável obrigatória ausente para o ambiente '$PIPELINE_ENV': $v"
+      done
+      [ -n "${IMAGE_REFS:-}" ] || Erro "IMAGE_REFS ausente — o dotenv do job de imagem não chegou"
+      case "$PIPELINE_PROCESS" in
+        fluxo) ;;
+        *) Erro "o deploy desta versão do template só atende o processo 'fluxo' (recebido: '$PIPELINE_PROCESS')" ;;
+      esac
 
-      OVERLAY="$K8S_OVERLAY_DIR/$PIPELINE_ENV"
-      if [ ! -f "$OVERLAY/kustomization.yaml" ]; then
-        echo "[ERRO] $OVERLAY/kustomization.yaml não encontrado"
-        exit 1
-      fi
-
-      kubectl config use-context "$KUBE_CONTEXT"
-      NS="$K8S_NAMESPACE"
+      OVERLAY="$DEPLOY_OVERLAY_DIR/$PIPELINE_ENV"
+      REPO_URL="${DEPLOY_REPO_URL:-https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_FQDN}/${DEPLOY_REPO}.git}"
 
       echo "======================================"
-      echo "= DEPLOY ($PIPELINE_PROCESS) $PIPELINE_TAG → $PIPELINE_ENV ($NS)"
+      echo "= DEPLOY ($PIPELINE_PROCESS) $PIPELINE_TAG → $PIPELINE_ENV ($ARGOCD_APP)"
       echo "======================================"
 
-      APPS=""
-      MIGRATOR_REF=""
-      for pair in $(echo "$IMAGE_REFS" | tr ',' ' '); do
-        name="${pair%%=*}"
-        ref="${pair#*=}"
-        if [ "$name" = "migrator" ]; then
-          MIGRATOR_REF="$ref"
-        else
-          APPS="$APPS $name"
-        fi
-      done
-
-      # ------------------------------------------------------------
-      # 0. FLAGS (estado do Ambiente, vindo da Esteira)
-      # ------------------------------------------------------------
-      # FLAGS_ESTADO: "B2=true,B3=false" → ConfigMap <projeto>-features com Features__B2=true...
-      # (no .NET, a variável de ambiente Features__B2 é a chave Features:B2). Flag ausente conta
-      # como desligado, no código; o app lê o ConfigMap com `envFrom ... optional: true`.
-      FEATURES_CM="$CI_PROJECT_NAME-features"
-      ARGS=""
-      JSON=""
-      for kv in $(echo "${FLAGS_ESTADO:-}" | tr ',' ' '); do
-        code="${kv%%=*}"; val="${kv#*=}"
-        case "$val" in true|false) ;; *) echo "[ERRO] FLAGS_ESTADO inválido em '$kv' (esperado Código=true|false)"; exit 1 ;; esac
-        printf '%s' "$code" | grep -Eq '^[A-Za-z]+[0-9]+[A-Za-z]?$' || { echo "[ERRO] código de Fatia inválido em FLAGS_ESTADO: '$code'"; exit 1; }
-        ARGS="$ARGS --from-literal=Features__$code=$val"
-        JSON="${JSON:+$JSON,}\"$code\":$val"
-      done
-      # o front lê os mesmos flags em /features.json (APP_FEATURES_JSON, servido pelo nginx)
-      ARGS="$ARGS --from-literal=APP_FEATURES_JSON={$JSON}"
-      # shellcheck disable=SC2086
-      kubectl -n "$NS" create configmap "$FEATURES_CM" $ARGS --dry-run=client -o yaml \
-        | kubectl -n "$NS" label --local -f - app.kubernetes.io/part-of="$CI_PROJECT_NAME" esteira/estado-de-flags=true -o yaml \
-        | kubectl -n "$NS" apply -f -
-      echo "[INFO] Flags de $PIPELINE_ENV: ${FLAGS_ESTADO:-<nenhum — tudo desligado>}"
-
-      # ------------------------------------------------------------
-      # 1. MIGRATIONS (nunca no rollback: o banco só anda pra frente)
-      # ------------------------------------------------------------
-      if [ -n "$MIGRATOR_REF" ] && [ "$PIPELINE_PROCESS" != "rollback" ]; then
-        JOB="$CI_PROJECT_NAME-migrate-$CI_PIPELINE_ID"
-        echo "[INFO] Migrations: Job $JOB ($MIGRATOR_REF)"
-
-        kubectl -n "$NS" apply -f - <<YAML
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: $JOB
-        labels:
-          app.kubernetes.io/part-of: $CI_PROJECT_NAME
-          app.kubernetes.io/component: migrations
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 86400
-        template:
-          spec:
-            restartPolicy: Never
-            containers:
-              - name: migrate
-                image: $MIGRATOR_REF
-                args: ["--connection", "\$(DB_CONNECTION)"]
-                env:
-                  - name: DB_CONNECTION
-                    valueFrom:
-                      secretKeyRef:
-                        name: $MIGRATION_SECRET
-                        key: $MIGRATION_SECRET_KEY
-                securityContext:
-                  allowPrivilegeEscalation: false
-                  runAsNonRoot: true
-      YAML
-
-        STATUS=""
-        i=0
-        while [ "$i" -lt "$MIGRATION_TIMEOUT" ]; do
-          succeeded=$(kubectl -n "$NS" get job "$JOB" -o jsonpath='{.status.succeeded}' 2>/dev/null || true)
-          failed=$(kubectl -n "$NS" get job "$JOB" -o jsonpath='{.status.failed}' 2>/dev/null || true)
-          if [ "${succeeded:-0}" -ge 1 ]; then STATUS=ok; break; fi
-          if [ "${failed:-0}" -ge 1 ]; then STATUS=failed; break; fi
-          sleep 5
-          i=$((i + 5))
-        done
-
-        echo "----- log das migrations -----"
-        kubectl -n "$NS" logs "job/$JOB" --all-containers || true
-        echo "------------------------------"
-
-        case "$STATUS" in
-          ok) echo "[INFO] Migrations aplicadas" ;;
-          failed) echo "[ERRO] Migrations falharam — deploy da app NÃO foi feito"; exit 1 ;;
-          *) echo "[ERRO] Migrations não terminaram em ${MIGRATION_TIMEOUT}s — deploy da app NÃO foi feito"; exit 1 ;;
-        esac
+      if [ -n "${FLAGS_ESTADO:-}" ]; then
+        echo "[AVISO] FLAGS_ESTADO='$FLAGS_ESTADO' NÃO foi aplicado: flags por ambiente ficaram fora desta versão (flag ausente conta como desligado)"
       fi
 
       # ------------------------------------------------------------
-      # 2. KUSTOMIZE (imagem por digest)
+      # 1. Clone do repositório de deploy
       # ------------------------------------------------------------
+      git config --global user.name "ci"
+      git config --global user.email "ci@noreply.${CI_SERVER_FQDN}"
+      git clone --branch "$DEPLOY_BRANCH" "$REPO_URL" deploy-repo >/dev/null 2>&1 \
+        || Erro "não consegui clonar $DEPLOY_REPO (branch $DEPLOY_BRANCH). O job token do projeto precisa de escrita nele (allowlist + permissão adicional)"
+      cd deploy-repo
+      [ -f "$OVERLAY/kustomization.yaml" ] || Erro "$OVERLAY/kustomization.yaml não existe em $DEPLOY_REPO"
+
+      # ------------------------------------------------------------
+      # 2. Imagem por digest no overlay
+      # ------------------------------------------------------------
+      NOMES=""
       cd "$OVERLAY"
       for pair in $(echo "$IMAGE_REFS" | tr ',' ' '); do
         name="${pair%%=*}"
-        [ "$name" = "migrator" ] && continue
-        kustomize edit set image "$name=${pair#*=}"
+        ref="${pair#*=}"
+        case "$name" in
+          migrator) Erro "a imagem 'migrator' chegou ao deploy, mas migrations não rodam nesta versão (sem kubectl no CI). Tire o EF_PROJECT do projeto" ;;
+        esac
+        printf '%s' "$ref" | grep -Eq '@sha256:[a-f0-9]{64}$' || Erro "referência sem digest para '$name': $ref"
+        echo "[INFO] $name → $ref"
+        kustomize edit set image "$name=$ref"
+        NOMES="$NOMES $name"
       done
-      kubectl apply -n "$NS" -k .
+      cd - >/dev/null
 
       # ------------------------------------------------------------
-      # 3. ROLLOUT
+      # 3. Commit e push (o Argo observa esta branch)
       # ------------------------------------------------------------
-      FAILED=""
-      for name in $APPS; do
-        echo "[INFO] Aguardando rollout: deployment/$name"
-        if ! kubectl -n "$NS" rollout status "deployment/$name" --timeout="$ROLLOUT_TIMEOUT"; then
-          FAILED="$FAILED $name"
-        fi
-      done
-
-      if [ -n "$FAILED" ]; then
-        echo "[ERRO] Rollout falhou em:$FAILED — desfazendo"
-        for name in $FAILED; do
-          kubectl -n "$NS" rollout undo "deployment/$name" || true
+      git add -A
+      if git diff --cached --quiet; then
+        echo "[INFO] O overlay $OVERLAY já aponta para esses digests — nada a commitar"
+      else
+        git diff --cached
+        git commit -q -m "deploy $PIPELINE_ENV$NOMES $PIPELINE_TAG (pipeline $CI_PIPELINE_ID)"
+        ok=""
+        for i in 1 2 3; do
+          if git push origin "HEAD:$DEPLOY_BRANCH" >/dev/null 2>&1; then ok=1; break; fi
+          echo "[INFO] push recusado (tentativa $i/3), atualizando e tentando de novo"
+          git pull --rebase origin "$DEPLOY_BRANCH" >/dev/null 2>&1 || Erro "rebase com conflito em $DEPLOY_BRANCH"
         done
-        exit 1
+        [ -n "$ok" ] || Erro "não consegui dar push em $DEPLOY_BRANCH de $DEPLOY_REPO (branch protegida ou sem permissão do job token?)"
+        echo "[INFO] Commit $(git rev-parse --short HEAD) enviado para $DEPLOY_BRANCH"
+      fi
+      SHA=$(git rev-parse HEAD)
+
+      # ------------------------------------------------------------
+      # 4. Argo CD: atualiza e espera sincronizar + ficar saudável
+      # ------------------------------------------------------------
+      CURL_K=""; ARGO_K=""
+      if [ "$ARGOCD_INSECURE" = "true" ]; then CURL_K="-k"; ARGO_K="--insecure"; fi
+      # O CLI vem do próprio servidor, na versão dele (doc do Argo CD: /download/argocd-linux-amd64)
+      # shellcheck disable=SC2086
+      curl -fsS $CURL_K -o /tmp/argocd "https://${ARGOCD_SERVER}/download/argocd-linux-amd64" \
+        || Erro "não consegui baixar o CLI do Argo em https://${ARGOCD_SERVER} (rede do runner ou servidor fora do ar)"
+      chmod +x /tmp/argocd
+      # shellcheck disable=SC2086
+      /tmp/argocd app get "$ARGOCD_APP" --refresh --server "$ARGOCD_SERVER" $ARGO_K >/dev/null \
+        || Erro "o Argo não respondeu para $ARGOCD_APP (token vencido? ARGOCD_AUTH_TOKEN, ver a doc do token)"
+      # shellcheck disable=SC2086
+      /tmp/argocd app wait "$ARGOCD_APP" --sync --health --timeout "$ARGOCD_TIMEOUT" --server "$ARGOCD_SERVER" $ARGO_K \
+        || Erro "$ARGOCD_APP não ficou Synced e Healthy em ${ARGOCD_TIMEOUT}s. Veja a Application no Argo; o digest já está no Git (para voltar, reverta o commit no repo de deploy)"
+
+      # ------------------------------------------------------------
+      # 5. A revisão sincronizada contém o commit deste job?
+      # ------------------------------------------------------------
+      # shellcheck disable=SC2086
+      REV=$(/tmp/argocd app get "$ARGOCD_APP" -o json --server "$ARGOCD_SERVER" $ARGO_K | jq -r '.status.sync.revision // empty')
+      [ -n "$REV" ] || Erro "não consegui ler a revisão sincronizada de $ARGOCD_APP"
+      git fetch -q origin "$DEPLOY_BRANCH"
+      if [ "$REV" = "$SHA" ] || git merge-base --is-ancestor "$SHA" "$REV" 2>/dev/null; then
+        echo "[INFO] $ARGOCD_APP sincronizado na revisão $(echo "$REV" | cut -c1-7), que contém o commit $(echo "$SHA" | cut -c1-7)"
+      else
+        Erro "$ARGOCD_APP está Synced na revisão $(echo "$REV" | cut -c1-7), que NÃO contém o commit $(echo "$SHA" | cut -c1-7) do deploy"
       fi
 
       echo "[INFO] Deploy de $PIPELINE_TAG concluído em $PIPELINE_ENV"

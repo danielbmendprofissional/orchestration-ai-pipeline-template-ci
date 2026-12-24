@@ -13,14 +13,14 @@
 #   [{nome, ordem, configuracao:{CHAVE: valor}}]   um deploy por Destino
 #
 # Execução SEQUENCIAL por `ordem`: o deploy do Destino N só começa depois do deploy E do smoke
-# do Destino N-1 passarem (o primeiro funciona como canário). Cada Destino faz o próprio
-# `rollout undo` se o rollout dele falhar; um Destino não desfaz o outro.
+# do Destino N-1 passarem (o primeiro funciona como canário). O deploy é GitOps (deploy/kubernetes.yml):
+# um Destino que falha deixa o digest no Git e não desfaz os outros; para voltar, reverte-se o commit.
 #
 # A configuração do Destino vira variável do job do Destino, só estas chaves (as demais são
 # ignoradas com aviso: APP_TECHNOLOGY, DOTNET_APPS etc. continuam no GitLab):
-#   K8S_NAMESPACE KUBE_CONTEXT APP_URL SMOKE_EXTRA_URLS HEALTH_PATH K8S_OVERLAY_DIR
-#   ROLLOUT_TIMEOUT MIGRATION_TIMEOUT MIGRATION_SECRET MIGRATION_SECRET_KEY
-# Segredo nunca vem da Esteira: continua variável mascarada do GitLab.
+#   ARGOCD_APP DEPLOY_OVERLAY_DIR DEPLOY_REPO DEPLOY_BRANCH ARGOCD_TIMEOUT
+#   APP_URL SMOKE_EXTRA_URLS HEALTH_PATH
+# Segredo nunca vem da Esteira: o ARGOCD_AUTH_TOKEN continua variável mascarada do GitLab.
 #
 # Saída: deploy-destinos.yml (o pipeline filho) e deploy-destinos.env (dotenv): APP_URL do
 # 1º Destino, para o DAST (ZAP) rodar uma vez só.
@@ -29,9 +29,13 @@
 # (a mesma do ci-execucao; trocar junto, ver "Publicar uma versão" no README).
 #
 # O gerador é testado por tools/tests/destinos/run.sh, que extrai o trecho entre os marcadores.
+#
+# Roda como UID 1000 (não-root, sem `apk add`): o jq vem na imagem alpine/k8s.
 .gerar-deploy-destinos:
   stage: deploy
-  image: alpine:3.22
+  image:
+    name: alpine/k8s:1.37.1
+    entrypoint: [""]
   tags:
     - $RUNNER_TAG
   variables:
@@ -41,12 +45,12 @@
       # >>> gerador
       set -eu
       Erro() { echo "[ERRO] $*"; exit 1; }
-      command -v jq >/dev/null 2>&1 || apk add --no-cache jq >/dev/null
+      command -v jq >/dev/null 2>&1 || Erro "jq ausente na imagem do job"
 
       IN="${DESTINOS_IN:-destinos.json}"
       OUT="${DESTINOS_OUT:-deploy-destinos.yml}"
       ENV_OUT="${DESTINOS_ENV:-deploy-destinos.env}"
-      PERMITIDAS="K8S_NAMESPACE KUBE_CONTEXT APP_URL SMOKE_EXTRA_URLS HEALTH_PATH K8S_OVERLAY_DIR ROLLOUT_TIMEOUT MIGRATION_TIMEOUT MIGRATION_SECRET MIGRATION_SECRET_KEY"
+      PERMITIDAS="ARGOCD_APP DEPLOY_OVERLAY_DIR DEPLOY_REPO DEPLOY_BRANCH ARGOCD_TIMEOUT APP_URL SMOKE_EXTRA_URLS HEALTH_PATH"
 
       [ -f "$IN" ] || Erro "$IN ausente: o controlar-pipeline não entregou os Destinos"
       jq -e '. == null or (type == "array" and all(.[];
@@ -86,7 +90,9 @@
 
       deploy-pulado:
         stage: deploy
-        image: alpine:3.22
+        image:
+          name: alpine/k8s:1.37.1
+          entrypoint: [""]
         tags:
           - $RUNNER_TAG
         script:

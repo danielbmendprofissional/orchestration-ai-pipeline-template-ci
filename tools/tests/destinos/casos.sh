@@ -27,7 +27,7 @@ saiu c1 0 && passa "exit 0" || falha "exit 0"
 yq e '.' "$TMP/c1/deploy-destinos.yml" > /dev/null 2>&1 && passa "YAML válido" || falha "YAML válido"
 [ "$(yq e '.deploy-padrao.extends' "$TMP/c1/deploy-destinos.yml")" = ".deploy-kubernetes" ] && passa "deploy-padrao estende .deploy-kubernetes" || falha "deploy-padrao estende .deploy-kubernetes"
 [ "$(yq e '.smoke-padrao.needs[0]' "$TMP/c1/deploy-destinos.yml")" = "deploy-padrao" ] && passa "smoke-padrao depende do deploy" || falha "smoke-padrao depende do deploy"
-tem c1 'K8S_NAMESPACE' deploy-destinos.yml && falha "não deve sobrescrever K8S_NAMESPACE" || passa "não sobrescreve K8S_NAMESPACE"
+tem c1 'ARGOCD_APP' deploy-destinos.yml && falha "não deve sobrescrever ARGOCD_APP" || passa "não sobrescreve ARGOCD_APP"
 tem c1 'APP_URL=' deploy-destinos.env && falha "não deve exportar APP_URL" || passa "não exporta APP_URL"
 
 echo "[caso 2] destinos [] (ambiente habilitado sem Destino): deploy pulado"
@@ -38,31 +38,31 @@ yq e '.' "$TMP/c2/deploy-destinos.yml" > /dev/null 2>&1 && passa "YAML válido" 
 tem c2 'extends: .deploy-kubernetes' deploy-destinos.yml && falha "não deve gerar deploy real" || passa "não gera deploy real"
 
 echo "[caso 3] dois Destinos fora de ordem: sequencial por ordem, config por Destino"
-roda c3 '[{"nome":"aws","ordem":2,"configuracao":{"K8S_NAMESPACE":"prod-aws","KUBE_CONTEXT":"grp/proj:aws","APP_URL":"https://aws.exemplo.dev"}},{"nome":"local","ordem":1,"configuracao":{"K8S_NAMESPACE":"prod","KUBE_CONTEXT":"grp/proj:local","APP_URL":"https://local.exemplo.dev","SMOKE_EXTRA_URLS":"https://api.local.exemplo.dev/health"}}]'
+roda c3 '[{"nome":"aws","ordem":2,"configuracao":{"ARGOCD_APP":"app-prod-aws","DEPLOY_OVERLAY_DIR":"apps/x/aws","APP_URL":"https://aws.exemplo.dev"}},{"nome":"local","ordem":1,"configuracao":{"ARGOCD_APP":"app-prod","DEPLOY_OVERLAY_DIR":"apps/x/local","APP_URL":"https://local.exemplo.dev","SMOKE_EXTRA_URLS":"https://api.local.exemplo.dev/health"}}]'
 Y="$TMP/c3/deploy-destinos.yml"
 saiu c3 0 && passa "exit 0" || falha "exit 0"
 yq e '.' "$Y" > /dev/null 2>&1 && passa "YAML válido" || falha "YAML válido"
 [ "$(yq e '.deploy-local.needs' "$Y")" = "null" ] && passa "1º Destino não espera ninguém" || falha "1º Destino não espera ninguém"
 [ "$(yq e '.deploy-aws.needs[0]' "$Y")" = "smoke-local" ] && passa "2º Destino espera o smoke do 1º" || falha "2º Destino espera o smoke do 1º"
-[ "$(yq e '.deploy-local.variables.K8S_NAMESPACE' "$Y")" = "prod" ] && passa "K8S_NAMESPACE do local" || falha "K8S_NAMESPACE do local"
-[ "$(yq e '.deploy-aws.variables.KUBE_CONTEXT' "$Y")" = "grp/proj:aws" ] && passa "KUBE_CONTEXT do aws" || falha "KUBE_CONTEXT do aws"
+[ "$(yq e '.deploy-local.variables.ARGOCD_APP' "$Y")" = "app-prod" ] && passa "ARGOCD_APP do local" || falha "ARGOCD_APP do local"
+[ "$(yq e '.deploy-aws.variables.DEPLOY_OVERLAY_DIR' "$Y")" = "apps/x/aws" ] && passa "DEPLOY_OVERLAY_DIR do aws" || falha "DEPLOY_OVERLAY_DIR do aws"
 [ "$(yq e '.smoke-local.variables.SMOKE_EXTRA_URLS' "$Y")" = "https://api.local.exemplo.dev/health" ] && passa "SMOKE_EXTRA_URLS no smoke" || falha "SMOKE_EXTRA_URLS no smoke"
 [ "$(yq e '.deploy-aws.retry.max' "$Y")" = "1" ] && passa "retry próprio por Destino" || falha "retry próprio por Destino"
 tem c3 'APP_URL=https://local.exemplo.dev' deploy-destinos.env && passa "APP_URL do 1º Destino vai para o ZAP" || falha "APP_URL do 1º Destino vai para o ZAP"
 [ "$(yq e '.include[0].ref' "$Y")" = '$TEMPLATE_REF' ] && passa "include usa \$TEMPLATE_REF" || falha "include usa \$TEMPLATE_REF"
 
 echo "[caso 4] chave fora da lista permitida é ignorada com aviso"
-roda c4 '[{"nome":"local","ordem":1,"configuracao":{"K8S_NAMESPACE":"qa","APP_TECHNOLOGY":"dotnet","DOTNET_APPS":"api=src/Api.csproj"}}]'
+roda c4 '[{"nome":"local","ordem":1,"configuracao":{"ARGOCD_APP":"app-qa","APP_TECHNOLOGY":"dotnet","DOTNET_APPS":"api=src/Api.csproj"}}]'
 saiu c4 0 && passa "exit 0" || falha "exit 0"
 tem c4 'APP_TECHNOLOGY' deploy-destinos.yml && falha "APP_TECHNOLOGY não pode entrar no YAML" || passa "APP_TECHNOLOGY fora do YAML"
 tem c4 '[AVISO]' saida.txt && passa "avisa a chave ignorada" || falha "avisa a chave ignorada"
 
 echo "[caso 5] \$ no valor é escapado ('\$\$'), valor numérico vira texto"
-roda c5 '[{"nome":"local","ordem":1,"configuracao":{"APP_URL":"https://x.dev/$HOME","ROLLOUT_TIMEOUT":300}}]'
+roda c5 '[{"nome":"local","ordem":1,"configuracao":{"APP_URL":"https://x.dev/$HOME","ARGOCD_TIMEOUT":300}}]'
 saiu c5 0 && passa "exit 0" || falha "exit 0"
 yq e '.' "$TMP/c5/deploy-destinos.yml" > /dev/null 2>&1 && passa "YAML válido" || falha "YAML válido"
 tem c5 '$$HOME' deploy-destinos.yml && passa "\$ escapado" || falha "\$ escapado"
-[ "$(yq e '.deploy-local.variables.ROLLOUT_TIMEOUT' "$TMP/c5/deploy-destinos.yml")" = "300" ] && passa "número vira texto" || falha "número vira texto"
+[ "$(yq e '.deploy-local.variables.ARGOCD_TIMEOUT' "$TMP/c5/deploy-destinos.yml")" = "300" ] && passa "número vira texto" || falha "número vira texto"
 
 echo "[caso 6] entradas inválidas reprovam (fail-closed)"
 roda c6a '[{"nome":"Local X","ordem":1,"configuracao":{}}]'

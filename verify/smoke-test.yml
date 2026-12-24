@@ -13,7 +13,10 @@
 #   Sem APP_URL e sem SMOKE_EXTRA_URLS = smoke pulado.
 .smoke-test:
   stage: verify
-  image: alpine:3.22
+  # alpine/k8s: tem curl (o job roda como UID 1000, sem `apk add`)
+  image:
+    name: alpine/k8s:1.37.1
+    entrypoint: [""]
   tags:
     - $RUNNER_TAG
   timeout: 10 minutes
@@ -34,7 +37,6 @@
         exit 0
       fi
 
-      apk add --no-cache curl >/dev/null
       FAILED=""
 
       for URL in $URLS; do

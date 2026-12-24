@@ -6,12 +6,13 @@
 #   backend/MeuProjeto.slnx, backend/src/...          (.NET)
 #   frontend/package.json, frontend/angular.json      (Angular)
 #   frontend/nginx/ajustes.conf                       (opcional; modelo em examples/angular/nginx)
-#   deploy/k8s/base: api.yaml + web.yaml (um Deployment por app, nome = nome da app)
-#   deploy/k8s/overlays/<qa|hml|production>           (um overlay aplica tudo; não existe overlay dev)
+#
+# Os manifests (um Deployment por app, nome = nome da app; um overlay por ambiente) NÃO ficam neste
+# repositório: ficam no repositório de deploy, que o Argo CD observa (modelo em examples/monorepo/deploy/k8s).
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     file: /ci-template.yml
-    ref: v1.0.0
+    ref: v2.1.0
 
 variables:
   APP_TECHNOLOGY: "dotnet angular"
@@ -20,8 +21,7 @@ variables:
   DOTNET_SOLUTION: backend/MeuProjeto.slnx
   DOTNET_APPS: "api=backend/src/MeuProjeto.Api/MeuProjeto.Api.csproj"
   DOTNET_TESTS: "backend/tests/MeuProjeto.UnitTests/MeuProjeto.UnitTests.csproj"
-  EF_PROJECT: backend/src/MeuProjeto.Infra/MeuProjeto.Infra.csproj
-  EF_STARTUP_PROJECT: backend/src/MeuProjeto.Api/MeuProjeto.Api.csproj
+  # migrations (EF_PROJECT/EF_STARTUP_PROJECT): fora da v2.1.0, o definir-kind reprova se EF_PROJECT estiver definido
 
   # Angular — ANGULAR_DIST_PATH é relativo ao ANGULAR_WORKDIR
   ANGULAR_WORKDIR: frontend
@@ -30,6 +30,6 @@ variables:
   TEST_COMMAND: test:ci
 
 # Variáveis por ambiente (Environment scope):
-#   KUBE_CONTEXT, K8S_NAMESPACE
+#   ARGOCD_APP, DEPLOY_OVERLAY_DIR   (e ARGOCD_SERVER, ARGOCD_AUTH_TOKEN no grupo). Um overlay no repo de deploy atualiza todas as imagens
 #   APP_URL           https://qa.meu-projeto.dev            (front: smoke em /healthz + ZAP)
 #   SMOKE_EXTRA_URLS  https://api.qa.meu-projeto.dev/health  (API no host próprio)
