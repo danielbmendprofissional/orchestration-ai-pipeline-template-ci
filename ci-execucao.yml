@@ -31,8 +31,8 @@ include:
 
 variables:
   # Runner geral do cluster (jobs sem exceção de segurança) e runner só de build (BuildKit).
-  RUNNER_TAG: "k8s-linux"
-  BUILD_RUNNER_TAG: "k8s-build"
+  RUNNER_TAG: $UP_RUNNER_TAG
+  BUILD_RUNNER_TAG: $UP_BUILD_RUNNER_TAG
   # Versão do template que o pipeline de deploy por Destino (gerado em runtime) inclui.
   # Trocar junto com os `ref:` (README, "Publicar uma versão").
   TEMPLATE_VERSAO: "v1.0.0"

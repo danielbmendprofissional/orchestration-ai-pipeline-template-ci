@@ -128,6 +128,18 @@ def cenario(entrada, nome, var, esperado_presente=(), esperado_ausente=()):
         j = resolve(jobs, com_extends(jobs, n))
         if incluido(j, var):
             inc[n] = j
+    if entrada == "ci-execucao.yml" and inc:
+        env_f, env_g = repasse({}, var, {"IMAGE_REFS": "api=r/api@sha256:" + "a" * 64})
+        for n, j in inc.items():
+            for t in j.get("tags") or []:
+                v = expande(t, env_f)
+                if not v or "$" in v:
+                    erros.append(f"{n}: tag '{t}' expande para '{v}' (variável não chegou ao filho)")
+        if not env_g["RUNNER_TAG"] or "$" in env_g["RUNNER_TAG"]:
+            erros.append(f"pipeline de deploy gerado: RUNNER_TAG expande para '{env_g['RUNNER_TAG']}'")
+        for nome in ("PIPELINE_PROCESS", "PIPELINE_ENV"):
+            if var.get(nome) is not None and env_g[nome] != var[nome]:
+                erros.append(f"pipeline de deploy gerado: {nome} chega como '{env_g[nome]}', esperado '{var[nome]}'")
     stages = doc.get("stages") or []
     for n, j in inc.items():
         if stages and j.get("stage") not in stages and j.get("stage") is not None:
@@ -151,6 +163,38 @@ def cenario(entrada, nome, var, esperado_presente=(), esperado_ausente=()):
     for e in erros:
         print(f"   [ERRO] {e}")
     return erros
+
+
+def expande(valor, env, proprio=None, pilha=()):
+    """Expansão como o GitLab: referência circular (direta ou pelo caminho) fica com o texto literal $X; nome indefinido vira vazio."""
+    pilha = pilha + ((proprio,) if proprio else ())
+
+    def um(m):
+        nome = m.group(1)
+        if nome in pilha:
+            return m.group(0)
+        return expande(str(env.get(nome, "")), env, nome, pilha)
+
+    return re.sub(r"\$\{?(\w+)\}?", um, valor)
+
+
+def repasse(pai_user, ctl, extras_filho):
+    """Variáveis que chegam ao filho e ao pipeline de deploy gerado (pai -> filho -> gerado)."""
+    pdoc, pjobs = junta("ci-template.yml")
+    env_p = {**(pdoc.get("variables") or {}), **pai_user, **{"CTL_" + k: v for k, v in ctl.items()}}
+    ponte = pjobs["disparar-execucao"].get("variables") or {}
+    job_env = {**env_p, **ponte}
+    filho_pl = {k: expande(v, job_env, k) for k, v in ponte.items()}
+    cdoc, cjobs = junta("ci-execucao.yml")
+    env_f = {**(cdoc.get("variables") or {}), **filho_pl}
+    env_f = {k: expande(v, env_f, k) for k, v in env_f.items()}
+    ponte2 = cjobs["deploy"].get("variables") or {}
+    job_env2 = {**env_f, **extras_filho, **ponte2}
+    gerado_pl = {k: expande(v, job_env2, k) for k, v in ponte2.items()}
+    env_g = {**gerado_pl}
+    for nome in ("RUNNER_TAG", "PIPELINE_PROCESS", "PIPELINE_ENV", "PIPELINE_TAG", "FLAGS_ESTADO", "IMAGE_REFS"):
+        env_g[nome] = expande("$FWD_" + nome, env_g, nome)
+    return env_f, env_g
 
 
 COMUM = {"DOTNET_TESTS": "a.csproj", "SKIP_SECURITY": "false", "SKIP_DEPLOY": "false", "SKIP_REPORT": "false",

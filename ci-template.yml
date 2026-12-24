@@ -112,8 +112,10 @@ disparar-execucao:
   variables:
     # o filho busca o destinos.json (artifact do controlar-pipeline) por needs:pipeline
     PARENT_PIPELINE_ID: $CI_PIPELINE_ID
-    RUNNER_TAG: $RUNNER_TAG
-    BUILD_RUNNER_TAG: $BUILD_RUNNER_TAG
+    # Nome diferente de propósito: `RUNNER_TAG: $RUNNER_TAG` no trigger vira o texto literal "$RUNNER_TAG".
+    # O filho declara RUNNER_TAG: $UP_RUNNER_TAG.
+    UP_RUNNER_TAG: $RUNNER_TAG
+    UP_BUILD_RUNNER_TAG: $BUILD_RUNNER_TAG
     PIPELINE_PROCESS: $CTL_PIPELINE_PROCESS
     PIPELINE_ENV: $CTL_PIPELINE_ENV
     PIPELINE_TAG: $CTL_PIPELINE_TAG

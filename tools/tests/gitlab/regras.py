@@ -25,8 +25,7 @@ RESERVADAS = {
     "image", "services", "stages", "types", "before_script", "after_script", "variables", "cache",
     "include", "default", "workflow", "pages", "inherit",
 }
-# Autorizado: a variável só existe no YAML do pai (não chega como variável de pipeline).
-PERMITIDOS = {("ci-template.yml", "RUNNER_TAG"), ("ci-template.yml", "BUILD_RUNNER_TAG")}
+PERMITIDOS = set()
 
 raiz = sys.argv[1] if len(sys.argv) > 1 else "."
 erros = []
