@@ -25,6 +25,7 @@
 # (destinos.json, artifact lido pelo job gerar-deploy do ci-execucao; deploy/destinos.yml).
 # Repositórios da própria Esteira (ESTEIRA_FALLBACK=true) ficam fora do esquema:
 # promoção manual na tela do GitLab, sem `esteira-abrir` (ADR-0018, ADR-0025).
+# No disparo manual deles não há variável obrigatória: vale a `main` e o commit escolhido.
 #
 # Roda como UID 1000 (não-root, sem `apk add`): curl e jq vêm na imagem alpine/k8s.
 .controlar-pipeline:
@@ -57,6 +58,14 @@
       PROCESS=""
       ENV_NAME=""
       TAG=""
+
+      # Repositório da própria Esteira, disparado na tela: não há bot para informar o Fluxo,
+      # então vale o que o GitLab já sabe (branch e commit escolhidos).
+      if [ "$FALLBACK" = "true" ] && { [ "$SRC" = "web" ] || [ "$SRC" = "api" ]; }; then
+        [ "${CI_COMMIT_BRANCH:-}" = "${CI_DEFAULT_BRANCH:-main}" ] || Erro "disparo manual só publica a partir da ${CI_DEFAULT_BRANCH:-main}"
+        export PIPELINE_PROCESS="${PIPELINE_PROCESS:-fluxo}"
+        export FLUXO_SHA="${FLUXO_SHA:-$CI_COMMIT_SHA}"
+      fi
 
       # ------------------------------------------------------------
       # 1. Qual processo é este?
@@ -103,7 +112,9 @@
       case "$PROCESS" in
         mr|main) ;;
         fluxo)
-          Exige ENTREGA_ID FLUXO_ID FLUXO_SHA
+          # Entrega e Fluxo só existem quando a Esteira participa
+          [ "$FALLBACK" = "true" ] || Exige ENTREGA_ID FLUXO_ID
+          Exige FLUXO_SHA
           EhSha "$FLUXO_SHA" || Erro "FLUXO_SHA inválido (esperado: 40 hex)"
           # a ref temporária fluxo/<id> aponta para o SHA exato; se a main andou, o pipeline NÃO usa outro código
           [ "$CI_COMMIT_SHA" = "$FLUXO_SHA" ] || Erro "o pipeline rodou em $CI_COMMIT_SHA, mas a Esteira escolheu $FLUXO_SHA. Dispare sobre a ref fluxo/<id> criada para esse SHA"

@@ -40,7 +40,7 @@ A Esteira recusa (`4xx`) quando: não há Entrega aberta para o Projeto e o SHA;
 |---|---|
 | `PIPELINE_PROCESS` | sempre: `fluxo`, `promocao`, `liberacao`, `flag`, `rollback`, `rotulo`, `preview`, `preview-destroy`, `limpeza` |
 | `PIPELINE_ENV` | `qa`, `hml`, `production` |
-| `ENTREGA_ID`, `FLUXO_ID` | processos do bot |
+| `ENTREGA_ID`, `FLUXO_ID` | processos do bot (dispensadas no disparo manual com `ESTEIRA_FALLBACK=true`) |
 | `FLUXO_SHA` | `fluxo`: o SHA escolhido (último com pipeline verde); o `ref` é a tag `fluxo/<id>` criada para ele |
 | `ARTEFATO_SHA` | `promocao`, `rotulo` |
 | `ROLLBACK_SHA`, `ROLLBACK_MOTIVO` | `rollback` |

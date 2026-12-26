@@ -17,7 +17,7 @@ Só existem `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch.** O Art
 | push na `main` (merge feito pelo bot) | `main` | ninguém: é CI |
 | trigger do bot da Esteira | `fluxo`, `promocao`, `liberacao`, `flag`, `rollback`, `rotulo`, `preview`, `preview-destroy` | a Esteira, depois da aprovação humana registrada nela |
 | schedule diário | `limpeza` | o job de limpeza |
-| tela do GitLab (`web`/`api`) | só com `ESTEIRA_FALLBACK=true` (repositórios da própria Esteira) | você, manual |
+| tela do GitLab (`web`/`api`) | só com `ESTEIRA_FALLBACK=true` (repositórios da própria Esteira), na `main`; publica o commit escolhido (`fluxo`), sem variável obrigatória | você, manual |
 
 **Disparo manual na tela do GitLab não publica** em nenhum outro repositório (fail-closed). Push de tag nunca dispara pipeline: a tag `fluxo/<id>` (ref temporária do Fluxo) e a tag de versão `X.Y.Z` (sem "v") são criadas pelo bot.
 

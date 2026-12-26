@@ -161,7 +161,7 @@ Substituir `hardening-uri`/`hardening-locations`/`security-headers` remove as pr
 | `BUILD_RUNNER_TAG` | `k8s-build` | Tag do runner só de build (BuildKit rootless, único com seccomp Unconfined) |
 | `ESTEIRA_URL` | — | URL da Esteira. **Obrigatória** no processo que publica (fail-closed) |
 | `ESTEIRA_AUDIENCE` | `esteira` | Audiência do `id_token` enviado à Esteira |
-| `ESTEIRA_FALLBACK` | `false` | `true` **só** nos repositórios da própria Esteira: fora do esquema de Entrega, sem `esteira-abrir` |
+| `ESTEIRA_FALLBACK` | `false` | `true` **só** nos repositórios da própria Esteira: fora do esquema de Entrega, sem `esteira-abrir`. No disparo manual (Run pipeline na `main`) não é preciso informar nenhuma variável: o template publica o commit escolhido |
 | `DEPLOY_REPO` | `orchestration-ai/ai-pipeline/deploy` | Caminho do repositório de deploy (o que o Argo observa) |
 | `DEPLOY_REPO_URL` | vazio | URL completa do repo de deploy; vazia = `https://gitlab-ci-token:<job token>@<servidor>/<DEPLOY_REPO>.git` |
 | `DEPLOY_BRANCH` | `main` | Branch do repo de deploy que o Argo observa |
