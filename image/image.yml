@@ -111,6 +111,9 @@
       GerarDockerfile() {
         name="$1"; kind="$2"; out="$3"
         if [ "$kind" = "angular" ]; then
+          # Flags: o padrão é o features.json que veio no build; o ConfigMap do ambiente vence.
+          features="{}"
+          if [ -f "publish/$name/features.json" ]; then features=$(tr -d " \t\r\n" < "publish/$name/features.json"); fi
           # Configuração do nginx: padrão do template + ajustes do projeto (common/nginx.yml).
           # Roda em $(...): toda a saída vai pro stderr, o stdout é só o caminho do Dockerfile.
           {
@@ -126,7 +129,7 @@
             # defaults das variáveis do nginx — o envsubst só troca variável definida.
             # CSP_EXTRA_*: o ConfigMap do ambiente soma origens à CSP padrão (CSP_HEADER troca para Report-Only).
             echo "ENV APP_RUNTIME_CONFIG='{}' \\"
-            echo "    APP_FEATURES_JSON='{}' \\"
+            echo "    APP_FEATURES_JSON='$features' \\"
             echo "    CSP_HEADER=Content-Security-Policy \\"
             echo "    CSP_EXTRA_SCRIPT_SRC=\"\" \\"
             echo "    CSP_EXTRA_STYLE_SRC=\"\" \\"

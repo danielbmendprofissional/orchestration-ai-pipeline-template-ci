@@ -81,7 +81,7 @@ O projeto **não precisa de arquivo de nginx**: o template gera a configuração
 
 #### Nginx do Angular
 
-O padrão (texto de cada seção) está em [common/nginx.yml](common/nginx.yml) — única fonte; este README só descreve. O log do job `build-image` imprime a configuração final gerada. Inclui: hardening de path traversal, headers de segurança e CSP num arquivo só (`security-headers.inc`, repetido em cada `location`), `/healthz`, `/config.json` (configuração em runtime), `/features.json` (flags do Ambiente; `{}` = tudo desligado), cache, gzip e `/csp-report`.
+O padrão (texto de cada seção) está em [common/nginx.yml](common/nginx.yml) — única fonte; este README só descreve. O log do job `build-image` imprime a configuração final gerada. Inclui: hardening de path traversal, headers de segurança e CSP num arquivo só (`security-headers.inc`, repetido em cada `location`), `/healthz`, `/config.json` (configuração em runtime), `/features.json` (flags: o ConfigMap do Ambiente vence; sem ele, o `features.json` do build; sem os dois, `{}`), cache, gzip e `/csp-report`.
 
 **Ajustes** (`nginx/ajustes.conf`) — blocos que **substituem a seção inteira** do padrão, ou **somam** (`#@extra`):
 
