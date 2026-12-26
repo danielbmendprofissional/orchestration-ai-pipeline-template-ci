@@ -63,7 +63,7 @@ GitLab: grupo valuto/                   Local: valuto/        ← clone do valut
 | `DOTNET_SOLUTION` | sim | `.sln`/`.slnx` usada no restore/build |
 | `DOTNET_APPS` | sim | `nome=caminho/Projeto.csproj`, separados por espaço. O nome vira imagem (`$CI_REGISTRY_IMAGE/<nome>`) e nome do Deployment |
 | `DOTNET_TESTS` | não | `.csproj` de teste, separados por espaço. Vazio = sem job de teste. JUnit no GitLab se o projeto referenciar `JunitXml.TestLogger` |
-| `EF_PROJECT` / `EF_STARTUP_PROJECT` | não | **Fora desta versão**: com `EF_PROJECT` definido o `definir-kind` reprova (migrations rodavam por `kubectl`; ver [Fora desta versão](#fora-desta-versão)) |
+| `EF_PROJECT` / `EF_STARTUP_PROJECT` / `EF_CONTEXT` | não | Com `EF_PROJECT`, o CI constrói a imagem `migrator`; no repo de deploy, um Job `PreSync` do Argo aplica as migrations antes da app (`EF_CONTEXT` se houver mais de um `DbContext`) |
 | `EF_CONTEXT` | não | Nome do DbContext, se houver mais de um |
 | `DOTNET_SDK_IMAGE` / `DOTNET_RUNTIME_IMAGE` | default | `mcr.microsoft.com/dotnet/sdk:10.0` / `aspnet:10.0` |
 
@@ -245,7 +245,6 @@ O desenho anterior do template usava Docker-in-Docker (`privileged`) e `kubectl`
 |---|---|---|
 | `promocao` e `rollback` | Precisam do digest de uma tag que já existe; o `docker buildx imagetools` não roda sem Docker. Falta definir a ferramenta | `controlar-pipeline`: "processo não suportado" |
 | `liberacao` e `flag` (flags por ambiente) | Criavam o ConfigMap `<projeto>-features` e reiniciavam os pods por `kubectl` | `controlar-pipeline`; no `fluxo`, `FLAGS_ESTADO` só gera um aviso (flag ausente = desligado) |
-| Migrations (`EF_PROJECT`) | Rodavam como Job no cluster, por `kubectl` | `definir-kind` reprova se `EF_PROJECT` estiver definido |
 | Rollout/rollback por `kubectl` | O Argo faz o rollout; o job espera `Synced` e `Healthy` | — |
 | `rotulo` (tag `X.Y.Z`) | Usava `docker buildx imagetools create` | `controlar-pipeline` |
 | `preview`, `preview-destroy`, `limpeza` | Publicavam nginx no cluster por `kubectl` | `controlar-pipeline` |
@@ -295,4 +294,4 @@ docs/          pipeline trunk-based e contrato v2 com a Esteira
 4. **ZAP e smoke contra o cluster**: o runner geral só sai para a internet na 443 (sem as redes privadas) e a NetworkPolicy do `app-esteira-qa` bloqueia a entrada vinda do namespace do runner. Falta uma regra de saída (runner) e de entrada (app) por destino antes de o smoke e o ZAP funcionarem no qa.
 5. **Digest do ZAP** (`ZAP_IMAGE`): pinar ao publicar a v1.0.0.
 6. **Jobs como UID 1000**: build, testes, Trivy, Opengrep, Checkov, BetterLeaks, gate e ZAP agora rodam sem root, com seccomp padrão, `drop ALL` e rede só na 443. Os que só trocaram `apk add` por uma imagem com as ferramentas estão validados; os demais ainda precisam rodar no runner real para confirmar que não dependem de root.
-7. **`promocao`, `rollback`, flags, migrations, rótulo e preview**: ver [Fora desta versão](#fora-desta-versão).
+7. **`promocao`, `rollback`, flags, rótulo e preview**: ver [Fora desta versão](#fora-desta-versão).

@@ -12,11 +12,15 @@
   interruptible: true
   variables:
     NODE_IMAGE: node:24-alpine
-    NPM_CONFIG_CACHE: /ci-cache/npm
+    NPM_CONFIG_CACHE: $CI_PROJECT_DIR/.npm
+  cache:
+    key: npm-cache
+    paths:
+      - .npm/
+    policy: pull
   script:
     - |
       set -eu
-      [ -w /ci-cache ] || { export NPM_CONFIG_CACHE="$CI_PROJECT_DIR/.npm"; echo "[AVISO] /ci-cache indisponível: npm sem cache persistente"; }
       cd "$CI_PROJECT_DIR${ANGULAR_WORKDIR:+/$ANGULAR_WORKDIR}"
       npm ci --prefer-offline --no-audit --no-fund
       echo "[INFO] Executando: npm run $TEST_COMMAND"

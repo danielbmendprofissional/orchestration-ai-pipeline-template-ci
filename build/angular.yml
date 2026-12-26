@@ -21,11 +21,14 @@
     NODE_IMAGE: node:24-alpine
     ANGULAR_APP_NAME: web
     BUILD_COMMAND: build
-    NPM_CONFIG_CACHE: /ci-cache/npm
+    NPM_CONFIG_CACHE: $CI_PROJECT_DIR/.npm
+  cache:
+    key: npm-cache
+    paths:
+      - .npm/
   script:
     - |
       set -eu
-      [ -w /ci-cache ] || { export NPM_CONFIG_CACHE="$CI_PROJECT_DIR/.npm"; echo "[AVISO] /ci-cache indisponível: npm sem cache persistente"; }
 
       PROJECT_DIR="$CI_PROJECT_DIR${ANGULAR_WORKDIR:+/$ANGULAR_WORKDIR}"
       echo "[INFO] PROJECT_DIR       : $PROJECT_DIR"

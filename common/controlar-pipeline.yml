@@ -255,11 +255,9 @@
                   ;;
               esac
             done
-            # Migrations rodavam como Job no cluster, por kubectl. Sem isso, a app subiria sem o schema:
-            # reprova aqui em vez de deixar passar (fail-closed). Ver README, "Fora desta versão".
+            # Migrations: o CI só constrói a imagem "migrator"; quem roda é o Argo (Job PreSync no repo de deploy)
             if [ -n "${EF_PROJECT:-}" ]; then
-              echo "[ERRO] EF_PROJECT definido, mas migrations não rodam nesta versão do template (sem kubectl no CI). Tire EF_PROJECT e aplique as migrations por outro caminho"
-              exit 1
+              Exige EF_STARTUP_PROJECT
             fi
             BUILD_DOTNET=true
             ;;

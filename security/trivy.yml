@@ -20,15 +20,18 @@
   timeout: 20 minutes
   interruptible: true
   variables:
-    TRIVY_CACHE_DIR: /ci-cache/trivy
+    TRIVY_CACHE_DIR: .trivycache/
     TRIVY_NO_PROGRESS: "true"
+  cache:
+    key: trivy-db
+    paths:
+      - .trivycache/
 
 .trivy-fs:
   extends: .trivy-base
   script:
     - |
       set -eu
-      [ -w /ci-cache ] || { export TRIVY_CACHE_DIR=".trivycache"; echo "[AVISO] /ci-cache indisponível: Trivy sem cache persistente"; }
       trivy fs --scanners vuln --format json --output trivy-fs.json \
         --skip-dirs .nuget --skip-dirs .npm --skip-dirs .trivycache \
         --exit-code 0 .
@@ -48,7 +51,6 @@
   script:
     - |
       set -eu
-      [ -w /ci-cache ] || { export TRIVY_CACHE_DIR=".trivycache"; echo "[AVISO] /ci-cache indisponível: Trivy sem cache persistente"; }
       if [ -z "${IMAGE_REFS:-}" ]; then
         echo "[ERRO] IMAGE_REFS ausente — o dotenv do job de imagem não chegou"
         exit 1

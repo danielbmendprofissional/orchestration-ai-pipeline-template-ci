@@ -16,8 +16,8 @@
 #   4. Argo: `app get --refresh` e `app wait --sync --health` (token só de leitura, role do projeto)
 #   5. confere que a revisão sincronizada contém o commit que o job fez
 #
-# O que o job NÃO faz (ficou fora desta versão): flags por ambiente, migrations por Job no cluster,
-# rollout/rollback por kubectl. Se o projeto tem EF_PROJECT (migrations), o definir-kind já reprova.
+# O que o job NÃO faz (ficou fora desta versão): flags por ambiente,
+# rollout/rollback por kubectl. Migrations (EF_PROJECT) rodam no Argo: Job PreSync no repo de deploy usando a imagem "migrator".
 #
 # Permissões que o job precisa (tudo configurado fora do template):
 #   - repositório de deploy: o job token do projeto tem escrita nele (allowlist + permissão adicional)
@@ -106,9 +106,6 @@
       for pair in $(echo "$IMAGE_REFS" | tr ',' ' '); do
         name="${pair%%=*}"
         ref="${pair#*=}"
-        case "$name" in
-          migrator) Erro "a imagem 'migrator' chegou ao deploy, mas migrations não rodam nesta versão (sem kubectl no CI). Tire o EF_PROJECT do projeto" ;;
-        esac
         printf '%s' "$ref" | grep -Eq '@sha256:[a-f0-9]{64}$' || Erro "referência sem digest para '$name': $ref"
         echo "[INFO] $name → $ref"
         kustomize edit set image "$name=$ref"
@@ -150,7 +147,7 @@
       /tmp/argocd app get "$ARGOCD_APP" --refresh --server "$ARGOCD_SERVER" $ARGO_K >/dev/null \
         || Erro "o Argo não respondeu para $ARGOCD_APP (token vencido? ARGOCD_AUTH_TOKEN, ver a doc do token)"
       # shellcheck disable=SC2086
-      /tmp/argocd app wait "$ARGOCD_APP" --sync --health --timeout "$ARGOCD_TIMEOUT" --server "$ARGOCD_SERVER" $ARGO_K \
+      /tmp/argocd app wait "$ARGOCD_APP" --sync --health --operation --timeout "$ARGOCD_TIMEOUT" --server "$ARGOCD_SERVER" $ARGO_K \
         || Erro "$ARGOCD_APP não ficou Synced e Healthy em ${ARGOCD_TIMEOUT}s. Veja a Application no Argo; o digest já está no Git (para voltar, reverta o commit no repo de deploy)"
 
       # ------------------------------------------------------------
