@@ -84,8 +84,14 @@
         echo "======================================"
         echo "= MIGRATIONS (EF CORE)"
         echo "======================================"
-        dotnet tool install dotnet-ef --tool-path /tmp/dotnet-tools --version "10.*"
-        export PATH="$PATH:/tmp/dotnet-tools"
+        # Vale a versão do dotnet-ef que o projeto fixou (dotnet-tools.json); sem isso, instala a 10.x.
+        if grep -qs '"dotnet-ef"' dotnet-tools.json .config/dotnet-tools.json; then
+          dotnet tool restore
+          EF="dotnet ef"
+        else
+          dotnet tool install dotnet-ef --tool-path /tmp/dotnet-tools --version "10.*"
+          EF=/tmp/dotnet-tools/dotnet-ef
+        fi
 
         set -- --project "$EF_PROJECT" --startup-project "$EF_STARTUP_PROJECT" --configuration Release
         if [ -n "${EF_CONTEXT:-}" ]; then
@@ -93,8 +99,8 @@
         fi
 
         mkdir -p publish/migrator
-        dotnet ef migrations bundle "$@" --self-contained -r linux-x64 -o publish/migrator/efbundle --force
-        dotnet ef migrations script "$@" --idempotent -o publish/migrations.sql
+        $EF migrations bundle "$@" --self-contained -r linux-x64 -o publish/migrator/efbundle --force
+        $EF migrations script "$@" --idempotent -o publish/migrations.sql
 
         echo "[INFO] Bundle: publish/migrator/efbundle | script p/ revisão: publish/migrations.sql"
       fi
