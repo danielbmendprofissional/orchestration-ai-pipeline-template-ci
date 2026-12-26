@@ -14,6 +14,9 @@
     DOTNET_SDK_IMAGE: mcr.microsoft.com/dotnet/sdk:10.0
     DOTNET_CLI_TELEMETRY_OPTOUT: "1"
     DOTNET_NOLOGO: "1"
+    # Não consulta a revogação do certificado na internet (a porta 80 é bloqueada); usa a lista que já tem.
+    # A assinatura do pacote continua sendo conferida. Trade-off anotado no repo deploy.
+    NUGET_CERT_REVOCATION_MODE: offline
     NUGET_PACKAGES: $CI_PROJECT_DIR/.nuget/packages
   cache:
     key: nuget-packages
