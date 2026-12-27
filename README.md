@@ -75,7 +75,7 @@ GitLab: grupo valuto/                   Local: valuto/        ← clone do valut
 | `ANGULAR_WORKDIR` | não | Subpasta do projeto Angular no repositório |
 | `ANGULAR_APP_NAME` | default `web` | Nome da imagem e do Deployment |
 | `BUILD_COMMAND` / `TEST_COMMAND` | `build` / vazio | Scripts do `package.json`. `TEST_COMMAND` vazio = sem job de teste |
-| `NODE_IMAGE` / `NGINX_IMAGE` | default | `node:24-alpine` / `nginxinc/nginx-unprivileged:1.31-alpine` |
+| `NODE_IMAGE` / `NGINX_IMAGE` | default | `node:24-alpine` / `nginxinc/nginx-unprivileged:1.31-alpine-slim`, com `apk upgrade` no build |
 
 O projeto **não precisa de arquivo de nginx**: o template gera a configuração e a CSP no build da imagem. Só se precisar ajustar algo cria `nginx/ajustes.conf` (na raiz de `ANGULAR_WORKDIR`, ou em `NGINX_CONF_DIR`) — veja [Nginx do Angular](#nginx-do-angular). A mesma imagem serve todo ambiente. Com `inlineCritical` ligado o Angular injeta um `onload` inline que o CSP bloqueia — desligue em `angular.json`: `"optimization": { "styles": { "inlineCritical": false } }`.
 
