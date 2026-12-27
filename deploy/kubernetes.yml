@@ -5,12 +5,13 @@
 # digest da imagem no overlay do ambiente, no repositório de deploy (o que o Argo observa), e
 # espera o Argo sincronizar e a app ficar saudável.
 #
-# Roda nos processos `fluxo` (qa, ou produção com Atalho). `promocao` e `rollback` ficam fora desta
-# versão (precisam descobrir o digest de uma tag que já existe; ver README, "Fora desta versão").
+# Roda nos processos `fluxo` (qa, ou produção com Atalho), `promocao` (leva para o ambiente a mesma imagem
+# do qa, sem build) e `rollback` (volta a imagem anterior do ambiente). Nos dois últimos o digest sai do
+# histórico do repositório de deploy, que é o registro do que já rodou.
 # A aprovação humana é da Esteira, antes do disparo.
 #
 # Sequência:
-#   1. clona o repositório de deploy com o job token (o mesmo do próprio job)
+#   1. clona o repositório de deploy com o job token (o mesmo do próprio job) e escolhe a imagem
 #   2. `kustomize edit set image <app>=<repo>@<digest>` no overlay <DEPLOY_OVERLAY_DIR>/<PIPELINE_ENV>
 #   3. commit e push na branch do deploy (se o overlay já aponta para esse digest, não faz commit)
 #   4. Argo: `app get --refresh` e `app wait --sync --health` (login com o id_token do job, sem token guardado)
@@ -29,14 +30,18 @@
 # Variáveis do GRUPO (GitLab → Settings → CI/CD → Variables):
 #   ARGOCD_SERVER       host do Argo, sem https:// (ex: argocd-server.argocd.svc)
 #
-# Variáveis com ESCOPO DE AMBIENTE (ou do Destino, ver deploy/destinos.yml):
+# Por CONVENÇÃO (nenhuma variável): o domínio é o grupo do GitLab e a app é o nome do projeto sem o prefixo
+# "<domínio>-". Projeto que foge disso declara só APP_NAME no .gitlab-ci.yml.
+#   ARGOCD_APP          <domínio>-<app>-<ambiente>
+#   DEPLOY_OVERLAY_DIR  apps/<domínio>/<app>/overlays
+# Variáveis que sobrescrevem a convenção, se preciso (ou do Destino, ver deploy/destinos.yml):
 #   ARGOCD_APP          nome da Application do ambiente no Argo (ex: esteira-api-qa)
 #   DEPLOY_OVERLAY_DIR  pasta, no repo de deploy, que tem uma subpasta por ambiente
 #                       (ex: apps/esteira/api/overlays → usa apps/esteira/api/overlays/qa)
 #   APP_URL             URL pública do ambiente (environment url, smoke-test, ZAP)
 #
 # Variáveis do projeto (defaults):
-#   DEPLOY_REPO         orchestration-ai/ai-pipeline/deploy (caminho do repo de deploy no GitLab)
+#   DEPLOY_REPO         orchestration-ai/ai-pipeline/deploy-apps (manifestos das aplicações)
 #   DEPLOY_REPO_URL     URL completa do repo; vazia = https://gitlab-ci-token:<job token>@<servidor>/<DEPLOY_REPO>.git
 #   DEPLOY_BRANCH       main (a branch que o Argo observa)
 #   ARGOCD_TIMEOUT      300 (segundos de espera pelo Argo)
@@ -65,7 +70,7 @@
     GIT_STRATEGY: none
     # O UID 1000 não tem HOME gravável (git e argocd gravam config no HOME)
     HOME: /tmp
-    DEPLOY_REPO: orchestration-ai/ai-pipeline/deploy
+    DEPLOY_REPO: orchestration-ai/ai-pipeline/deploy-apps
     DEPLOY_BRANCH: main
     ARGOCD_TIMEOUT: "300"
     ARGOCD_INSECURE: "true"
@@ -75,20 +80,25 @@
       set -eu
       Erro() { echo "[ERRO] $*"; exit 1; }
 
-      for v in ARGOCD_APP DEPLOY_OVERLAY_DIR ARGOCD_SERVER ARGOCD_ID_TOKEN; do
+      DOMINIO="${CI_PROJECT_NAMESPACE##*/}"
+      APP="${APP_NAME:-${CI_PROJECT_NAME#"$DOMINIO"-}}"
+      ARGOCD_APP="${ARGOCD_APP:-$DOMINIO-$APP-$PIPELINE_ENV}"
+      DEPLOY_OVERLAY_DIR="${DEPLOY_OVERLAY_DIR:-apps/$DOMINIO/$APP/overlays}"
+      for v in ARGOCD_SERVER ARGOCD_ID_TOKEN; do
         [ -n "$(printenv "$v" || true)" ] || Erro "variável obrigatória ausente para o ambiente '$PIPELINE_ENV': $v"
       done
-      [ -n "${IMAGE_REFS:-}" ] || Erro "IMAGE_REFS ausente — o dotenv do job de imagem não chegou"
       case "$PIPELINE_PROCESS" in
-        fluxo) ;;
-        *) Erro "o deploy desta versão do template só atende o processo 'fluxo' (recebido: '$PIPELINE_PROCESS')" ;;
+        fluxo) [ -n "${IMAGE_REFS:-}" ] || Erro "IMAGE_REFS ausente — o dotenv do job de imagem não chegou" ;;
+        promocao) [ "$PIPELINE_ENV" != "qa" ] || Erro "promoção leva a imagem do qa para outro ambiente" ;;
+        rollback) ;;
+        *) Erro "processo de deploy desconhecido: '$PIPELINE_PROCESS'" ;;
       esac
 
       OVERLAY="$DEPLOY_OVERLAY_DIR/$PIPELINE_ENV"
       REPO_URL="${DEPLOY_REPO_URL:-https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_FQDN}/${DEPLOY_REPO}.git}"
 
       echo "======================================"
-      echo "= DEPLOY ($PIPELINE_PROCESS) $PIPELINE_TAG → $PIPELINE_ENV ($ARGOCD_APP)"
+      echo "= DEPLOY ($PIPELINE_PROCESS) → $PIPELINE_ENV ($ARGOCD_APP)"
       echo "======================================"
 
       if [ -n "${FLAGS_ESTADO:-}" ]; then
@@ -104,6 +114,52 @@
         || Erro "não consegui clonar $DEPLOY_REPO (branch $DEPLOY_BRANCH). O job token do projeto precisa de escrita nele (allowlist + permissão adicional)"
       cd deploy-repo
       [ -f "$OVERLAY/kustomization.yaml" ] || Erro "$OVERLAY/kustomization.yaml não existe em $DEPLOY_REPO"
+
+      # >>> alvo
+      # Qual imagem vai para o ambiente. No fluxo é a que o job de imagem acabou de publicar; na promoção
+      # e no rollback é uma que já rodou, lida do histórico do overlay.
+      Imagens() { # commit arquivo -> "nome=repo@digest,..." (vazio se faltar digest em alguma)
+        git show "$1:$2" 2>/dev/null | yq -r '.images // [] | map(select(.digest != null)) | map(.name + "=" + .newName + "@" + .digest) | join(",")'
+      }
+      Sha() { git log -1 --format=%s "$1" | grep -oE '[0-9a-f]{40}' | head -1 || true; }
+      Commit() { # arquivo sha -> commit mais novo do arquivo cujo assunto cita o SHA
+        git log --format='%H %s' -- "$1" | grep -F "$2" | head -1 | cut -d' ' -f1
+      }
+      ARTEFATO="$PIPELINE_TAG"
+      case "$PIPELINE_PROCESS" in
+        promocao)
+          ORIGEM="$DEPLOY_OVERLAY_DIR/qa/kustomization.yaml"
+          [ -f "$ORIGEM" ] || Erro "$ORIGEM não existe em $DEPLOY_REPO"
+          if [ -n "${ARTEFATO_SHA:-}" ]; then
+            C=$(Commit "$ORIGEM" "$ARTEFATO_SHA")
+            [ -n "$C" ] || Erro "o qa nunca recebeu o artefato $ARTEFATO_SHA"
+          else
+            C=$(git log -1 --format=%H -- "$ORIGEM")
+          fi
+          IMAGE_REFS=$(Imagens "$C" "$ORIGEM")
+          [ -n "$IMAGE_REFS" ] || Erro "o qa ainda não tem imagem com digest: publique no qa antes de promover"
+          ARTEFATO=$(Sha "$C")
+          ;;
+        rollback)
+          ARQUIVO="$OVERLAY/kustomization.yaml"
+          ATUAL=$(Imagens HEAD "$ARQUIVO")
+          if [ -n "${ROLLBACK_SHA:-}" ]; then
+            C=$(Commit "$ARQUIVO" "$ROLLBACK_SHA")
+            [ -n "$C" ] || Erro "$PIPELINE_ENV nunca rodou o artefato $ROLLBACK_SHA"
+          else
+            C=""
+            for c in $(git log --format=%H -- "$ARQUIVO"); do
+              v=$(Imagens "$c" "$ARQUIVO")
+              if [ -n "$v" ] && [ "$v" != "$ATUAL" ]; then C="$c"; break; fi
+            done
+            [ -n "$C" ] || Erro "não há versão anterior de $PIPELINE_ENV para voltar"
+          fi
+          IMAGE_REFS=$(Imagens "$C" "$ARQUIVO")
+          [ -n "$IMAGE_REFS" ] || Erro "o commit escolhido para o rollback não tem imagem com digest"
+          ARTEFATO=$(Sha "$C")
+          ;;
+      esac
+      # <<< alvo
 
       # ------------------------------------------------------------
       # 2. Imagem por digest no overlay
@@ -128,7 +184,7 @@
         echo "[INFO] O overlay $OVERLAY já aponta para esses digests — nada a commitar"
       else
         git diff --cached
-        git commit -q -m "deploy $PIPELINE_ENV$NOMES $PIPELINE_TAG (pipeline $CI_PIPELINE_ID)"
+        git commit -q -m "$PIPELINE_PROCESS $PIPELINE_ENV$NOMES $ARTEFATO (pipeline $CI_PIPELINE_ID)"
         ok=""
         for i in 1 2 3; do
           if git push origin "HEAD:$DEPLOY_BRANCH" >/dev/null 2>&1; then ok=1; break; fi
@@ -183,4 +239,4 @@
         Erro "$ARGOCD_APP está Synced na revisão $(echo "$REV" | cut -c1-7), que NÃO contém o commit $(echo "$SHA" | cut -c1-7) do deploy"
       fi
 
-      echo "[INFO] Deploy de $PIPELINE_TAG concluído em $PIPELINE_ENV"
+      echo "[INFO] $PIPELINE_PROCESS de $ARTEFATO concluído em $PIPELINE_ENV"

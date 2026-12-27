@@ -31,6 +31,11 @@ variables:
   ESTEIRA_AUDIENCE: "esteira"
   # "true" só nos repositórios da própria Esteira: fora do esquema de Entrega, promoção manual (ADR-0018, ADR-0025).
   ESTEIRA_FALLBACK: "false"
+  # Aparece no formulário do "New pipeline" (repositórios da própria Esteira). O padrão publica no qa.
+  PIPELINE_PROCESS:
+    value: "fluxo"
+    options: ["fluxo", "promocao", "rollback"]
+    description: "fluxo = build e deploy no qa | promocao = a imagem do qa vai para production | rollback = volta a anterior (production; para o qa, informe PIPELINE_ENV=qa)"
 
 workflow:
   name: 'Pipeline — $PIPELINE_PROCESS $CI_COMMIT_BRANCH$CI_COMMIT_TAG'

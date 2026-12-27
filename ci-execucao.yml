@@ -6,8 +6,11 @@
 #   mr / main   build → test → scans de código → gate
 #   fluxo       build → image (BuildKit, push :SHA) → trivy → gate → deploy (GitOps + Argo) → smoke → ZAP ativo (qa)
 #
-# Fora desta versão (o controlar-pipeline reprova): promocao, liberacao, flag, rollback, rotulo, preview,
-# preview-destroy e limpeza. Ver README, "Fora desta versão".
+#   promocao    deploy (copia o digest do qa) → smoke
+#   rollback    deploy (volta o digest anterior) → smoke
+#
+# Fora desta versão (o controlar-pipeline reprova): liberacao, flag, rotulo, preview, preview-destroy
+# e limpeza. Ver README, "Fora desta versão".
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     ref: v1.0.0
@@ -177,6 +180,7 @@ deploy:
       artifacts: true
     - job: build-image
       artifacts: true
+      optional: true
     - job: security-gate
       artifacts: false
       optional: true

@@ -14,10 +14,11 @@
 #   main               push na main      build, testes, scans de código (gate bloqueia)
 #   fluxo              trigger do bot    Artefato oficial (imagem = SHA) + deploy no qa
 #                                        (ou direto em produção, só com Atalho registrado)
+#   promocao           bot ou New pipeline  a mesma imagem do qa vai para production, sem build
+#   rollback           bot ou New pipeline  volta a imagem anterior do ambiente, sem build
 #
-# Fora desta versão do template (reprovam aqui, com mensagem clara): promocao, liberacao, flag,
-# rollback, rotulo, preview, preview-destroy e limpeza. Usavam Docker/kubectl no runner; ver o
-# README, "Fora desta versão".
+# Fora desta versão do template (reprovam aqui, com mensagem clara): liberacao, flag, rotulo, preview,
+# preview-destroy e limpeza. Usavam Docker/kubectl no runner; ver o README, "Fora desta versão".
 #
 # Nos processos do bot, ESTEIRA_URL é obrigatória: o `esteira-abrir` (contrato
 # /api/pipeline/v2, docs/contrato-pipeline-v2.md) recusa quando não há Entrega
@@ -94,10 +95,10 @@
               ;;
           esac
           case "$PROCESS" in
-            fluxo) ;;
-            promocao|liberacao|flag|rollback|rotulo|preview|preview-destroy|limpeza)
-              Erro "o processo '$PROCESS' ainda não é suportado por esta versão do template (usava Docker/kubectl no runner). Hoje só existem mr, main e fluxo" ;;
-            *) Erro "PIPELINE_PROCESS '$PROCESS' inválido (hoje só 'fluxo' é suportado por trigger)" ;;
+            fluxo|promocao|rollback) ;;
+            liberacao|flag|rotulo|preview|preview-destroy|limpeza)
+              Erro "o processo '$PROCESS' ainda não é suportado por esta versão do template (usava Docker/kubectl no runner)" ;;
+            *) Erro "PIPELINE_PROCESS '$PROCESS' inválido (fluxo, promocao ou rollback)" ;;
           esac
           ;;
         *)
@@ -130,6 +131,18 @@
           esac
           TAG="$FLUXO_SHA"
           ;;
+        promocao)
+          [ "$FALLBACK" = "true" ] || Exige ENTREGA_ID FLUXO_ID ARTEFATO_SHA
+          ENV_NAME="${PIPELINE_ENV:-production}"
+          [ "$ENV_NAME" = "production" ] || Erro "promoção vai para production (recebido: $ENV_NAME)"
+          TAG="${ARTEFATO_SHA:-$CI_COMMIT_SHA}"
+          ;;
+        rollback)
+          [ "$FALLBACK" = "true" ] || Exige ROLLBACK_SHA ROLLBACK_MOTIVO
+          ENV_NAME="${PIPELINE_ENV:-production}"
+          case "$ENV_NAME" in qa|production) ;; *) Erro "rollback só em qa ou production (recebido: $ENV_NAME)" ;; esac
+          TAG="${ROLLBACK_SHA:-$CI_COMMIT_SHA}"
+          ;;
       esac
 
       # ------------------------------------------------------------
@@ -140,7 +153,7 @@
       # (Esteira antiga, ESTEIRA_FALLBACK=true, processo sem abrir): o deploy usa as variáveis do GitLab.
       DESTINOS=null
       case "$PROCESS" in
-        fluxo)
+        fluxo|promocao|rollback)
           if [ "$FALLBACK" = "true" ]; then
             echo "[INFO] ESTEIRA_FALLBACK=true — repositório fora do esquema da Esteira, sem esteira-abrir"
             FLAGS_ESTADO="${FEATURE_FLAGS:-}"

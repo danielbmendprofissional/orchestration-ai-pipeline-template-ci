@@ -10,7 +10,9 @@ Este README é o estado atual do template (não histórico). Ao mudar algo, atua
 ci-template (pai)                          ci-execucao (filho) — os jobs dependem do PIPELINE_PROCESS
   controlar-pipeline  ─┐                     mr/main  build ─ test ─ scans de código ─ gate
   definir-kind        ─┼─► disparar ──►      fluxo    build ─ image(BuildKit, :SHA) ─ trivy ─ gate ─ deploy (git + Argo) ─ smoke ─ ZAP ativo
-                                             (fora desta versão: promocao · liberacao · flag · rollback · rotulo · preview · limpeza)
+                                             promocao deploy (digest do qa → production) ─ smoke
+                                             rollback deploy (digest anterior) ─ smoke
+                                             (fora desta versão: liberacao · flag · rotulo · preview · limpeza)
 ```
 
 ## Princípios
@@ -146,7 +148,7 @@ Substituir `hardening-uri`/`hardening-locations`/`security-headers` remove as pr
 
 | Variável | Descrição |
 |---|---|
-| `ARGOCD_APP` | Application do ambiente no Argo (ex: `esteira-api-qa`) |
+| `ARGOCD_APP` | Opcional. Por convenção é `<domínio>-<app>-<ambiente>` (domínio = grupo do GitLab; app = projeto sem o prefixo). Quem foge declara `APP_NAME` |
 | `DEPLOY_OVERLAY_DIR` | Pasta, no repo de deploy, com uma subpasta por ambiente (ex: `apps/esteira/api/overlays` → o deploy de `qa` mexe em `apps/esteira/api/overlays/qa`) |
 | `APP_URL` | URL pública do ambiente — environment do GitLab, smoke-test e ZAP. Vazio = smoke/ZAP pulados |
 | `SMOKE_EXTRA_URLS` | Opcional: URLs completas a mais pro smoke-test, separadas por espaço (monorepo: a API no host próprio) |
@@ -243,7 +245,6 @@ O desenho anterior do template usava Docker-in-Docker (`privileged`) e `kubectl`
 
 | O que | Por que saiu | Como reprova |
 |---|---|---|
-| `promocao` e `rollback` | Precisam do digest de uma tag que já existe; o `docker buildx imagetools` não roda sem Docker. Falta definir a ferramenta | `controlar-pipeline`: "processo não suportado" |
 | `liberacao` e `flag` (flags por ambiente) | Criavam o ConfigMap `<projeto>-features` e reiniciavam os pods por `kubectl` | `controlar-pipeline`; no `fluxo`, `FLAGS_ESTADO` só gera um aviso (flag ausente = desligado) |
 | Rollout/rollback por `kubectl` | O Argo faz o rollout; o job espera `Synced` e `Healthy` | — |
 | `rotulo` (tag `X.Y.Z`) | Usava `docker buildx imagetools create` | `controlar-pipeline` |

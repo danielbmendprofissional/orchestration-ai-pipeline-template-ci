@@ -2,7 +2,7 @@
 # =                       BASE RULES
 # ============================================================
 #
-#   PIPELINE_PROCESS : mr | main | fluxo                          (controlar-pipeline)
+#   PIPELINE_PROCESS : mr | main | fluxo | promocao | rollback    (controlar-pipeline)
 #   PIPELINE_ENV     : qa | production (vazio em mr/main)
 #   BUILD_KIND       : dotnet | angular | dotnet+angular  (informativo)
 #   BUILD_DOTNET / BUILD_ANGULAR : true | false           (definir-kind — monorepo liga os dois)
@@ -13,8 +13,10 @@
 #   commit escolhido pela Esteira) e é identificada por digest. O merge na `main` só roda CI
 #   (build, testes e scans), sem imagem: nunca gera Artefato oficial.
 #
-#   Fora desta versão (ver README, "Fora desta versão"): promocao, liberacao, flag, rollback,
-#   rotulo, preview, preview-destroy e limpeza. O controlar-pipeline reprova esses processos.
+#   promocao e rollback só rodam o deploy: a imagem já existe e já passou pelos scans.
+#
+#   Fora desta versão (ver README, "Fora desta versão"): liberacao, flag, rotulo, preview,
+#   preview-destroy e limpeza. O controlar-pipeline reprova esses processos.
 
 # Em que pipelines o controle roda (o workflow já filtra o resto).
 .rules-controlar-pipeline:
@@ -104,7 +106,7 @@
   rules:
     - if: '$SKIP_DEPLOY == "true"'
       when: never
-    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_PROCESS == "fluxo"'
+    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_PROCESS =~ /^(fluxo|promocao|rollback)$/'
       when: on_success
     - when: never
 

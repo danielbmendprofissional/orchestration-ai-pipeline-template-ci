@@ -49,6 +49,7 @@ destinos-testes:
     - $RUNNER_TAG
   script:
     - sh tools/tests/destinos/run.sh
+    - sh tools/tests/alvo/run.sh
 
 # Toda referência de versão do template precisa bater com a tag sendo publicada
 # (include ref + imagens default) — senão um projeto fixado em vX puxa arquivo de vY.
