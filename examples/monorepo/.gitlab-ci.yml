@@ -30,6 +30,6 @@ variables:
   TEST_COMMAND: test:ci
 
 # Variáveis por ambiente (Environment scope):
-#   ARGOCD_APP, DEPLOY_OVERLAY_DIR   (e ARGOCD_SERVER, ARGOCD_AUTH_TOKEN no grupo). Um overlay no repo de deploy atualiza todas as imagens
+#   ARGOCD_APP, DEPLOY_OVERLAY_DIR   (e ARGOCD_SERVER no grupo). Um overlay no repo de deploy atualiza todas as imagens
 #   APP_URL           https://qa.meu-projeto.dev            (front: smoke em /healthz + ZAP)
 #   SMOKE_EXTRA_URLS  https://api.qa.meu-projeto.dev/health  (API no host próprio)

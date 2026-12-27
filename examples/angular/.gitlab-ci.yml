@@ -18,7 +18,7 @@ variables:
   TEST_COMMAND: test:ci          # script sem watch; vazio = sem job de teste
   HEALTH_PATH: /healthz
 
-# Variáveis do GRUPO: ARGOCD_SERVER e ARGOCD_AUTH_TOKEN (mascarada e protegida).
+# Variáveis do GRUPO: ARGOCD_SERVER. O login no Argo usa o id_token do job (sem token guardado).
 # Variáveis por ambiente (GitLab → Settings → CI/CD → Variables, com Environment scope qa | production):
 #   ARGOCD_APP          meu-front-qa
 #   DEPLOY_OVERLAY_DIR  apps/meu-projeto/web/overlays   (o deploy de qa grava em apps/meu-projeto/web/overlays/qa)

@@ -140,7 +140,7 @@ Substituir `hardening-uri`/`hardening-locations`/`security-headers` remove as pr
 | Variável | Descrição |
 |---|---|
 | `ARGOCD_SERVER` | Host do Argo CD, sem `https://` (ex: `argocd-server.argocd.svc`) |
-| `ARGOCD_AUTH_TOKEN` | Token do papel `ci` do projeto Argo (só `applications, get`). **Mascarada e protegida.** Vence: renovar a cada 30 dias (doc do token) |
+| `ARGOCD_OIDC_CONNECTOR` | Id do conector do GitLab no `dex.config` do Argo (padrão `gitlab-ci`). Não há token: o job troca o próprio `id_token` por um token curto |
 
 **No projeto**, com **Environment scope** `qa` ou `production` (não existe `dev`; `hml` fica para a próxima versão):
 
@@ -257,7 +257,7 @@ O pipeline do **próprio** repositório do template (`.gitlab-ci.yml`) publica `
 
 1. **Runners no cluster** (executor Kubernetes, sem `privileged`, instalados pelo Argo CD): `k8s-linux` (runner geral) e `k8s-build` (só o build de imagem, com a exceção de segurança do BuildKit rootless), ambos criados no grupo, sem "run untagged jobs". Os Pods de job rodam no namespace `gitlab-build`, no nó de CI.
 2. **Repositório de deploy** (`DEPLOY_REPO`): no projeto `deploy`, em Settings → CI/CD → Job token permissions, colocar o projeto consumidor na allowlist e ligar as duas permissões adicionais de escrita; o job token tem as mesmas permissões de quem iniciou o pipeline (precisa poder dar push na branch do deploy).
-3. **Argo CD**: o papel `ci` no projeto Argo (`applications, get` só do projeto), o token dele em `ARGOCD_AUTH_TOKEN` (grupo, mascarada e protegida) e `ARGOCD_SERVER`. O token vence: renovar (doc do token).
+3. **Argo CD**: o conector `gitlab-ci` no `dex.config`, uma linha no `argocd-rbac-cm` com o `sub` do projeto (`applications, get` só do projeto Argo dele) e `ARGOCD_SERVER`. Nada para renovar.
 4. **Pull de imagem no cluster**: o repo de deploy tem o Secret `gitlab-registry` por namespace (deploy token do projeto com `read_registry`, selado com Sealed Secrets). O CI não toca no cluster.
 5. **Secret do banco** por namespace, fora do Git do template (criado/selado no repo de deploy): a app lê a connection string dele.
 6. **Acesso às imagens do template** (`security-scanner`, `opengrep`): em template-ci → Settings → CI/CD → Job token permissions, liberar os projetos consumidores (ou o namespace inteiro) — ou deixar o projeto template-ci público.

@@ -20,7 +20,7 @@
 # ignoradas com aviso: APP_TECHNOLOGY, DOTNET_APPS etc. continuam no GitLab):
 #   ARGOCD_APP DEPLOY_OVERLAY_DIR DEPLOY_REPO DEPLOY_BRANCH ARGOCD_TIMEOUT
 #   APP_URL SMOKE_EXTRA_URLS HEALTH_PATH
-# Segredo nunca vem da Esteira: o ARGOCD_AUTH_TOKEN continua variável mascarada do GitLab.
+# Segredo nunca vem da Esteira: segredos continuam variáveis mascaradas do GitLab.
 #
 # Saída: deploy-destinos.yml (o pipeline filho) e deploy-destinos.env (dotenv): APP_URL do
 # 1º Destino, para o DAST (ZAP) rodar uma vez só.

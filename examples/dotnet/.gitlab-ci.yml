@@ -21,7 +21,7 @@ variables:
   # migrations (EF_PROJECT/EF_STARTUP_PROJECT): fora da v1.0.0, o definir-kind reprova se EF_PROJECT estiver definido
   HEALTH_PATH: /health          # convenção do ai-base (HealthChecks do .NET)
 
-# Variáveis do GRUPO: ARGOCD_SERVER e ARGOCD_AUTH_TOKEN (mascarada e protegida).
+# Variáveis do GRUPO: ARGOCD_SERVER. O login no Argo usa o id_token do job (sem token guardado).
 # Variáveis por ambiente (GitLab → Settings → CI/CD → Variables, com Environment scope qa | production):
 #   ARGOCD_APP          esteira-api-qa
 #   DEPLOY_OVERLAY_DIR  apps/esteira/api/overlays   (o deploy de qa grava em apps/esteira/api/overlays/qa)
