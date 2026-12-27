@@ -29,7 +29,7 @@ grava qa bbb $S2
 
 roda() { # processo ambiente [VAR=valor]
   P="$1"; A="$2"; shift 2
-  env PIPELINE_PROCESS="$P" PIPELINE_ENV="$A" PIPELINE_TAG=x DEPLOY_OVERLAY_DIR=apps/d/a/overlays DEPLOY_REPO=r \
+  env PIPELINE_PROCESS="$P" PIPELINE_ENV="$A" PIPELINE_TAG=x CI_PIPELINE_ID=9 DEPLOY_OVERLAY_DIR=apps/d/a/overlays DEPLOY_REPO=r \
     OVERLAY=apps/d/a/overlays/$A "$@" sh -c 'set -eu; Erro() { echo "ERRO $*"; exit 1; }; . "$0"; echo "$IMAGE_REFS $ARTEFATO"' "$TMP/alvo.sh"
 }
 FALHAS=0
@@ -43,6 +43,9 @@ confere "rollback sem versão anterior falha"  "ERRO não há versão anterior" 
 grava production bbb $S2
 confere "rollback volta a anterior"           "web=reg/web@sha256:aaa $S1" "$(roda rollback production)"
 confere "rollback para um artefato escolhido" "web=reg/web@sha256:bbb $S2" "$(roda rollback production ROLLBACK_SHA=$S2)"
+printf 'images:\n- name: web\n  newName: reg/web\n  digest: sha256:aaa\n' > apps/d/a/overlays/production/kustomization.yaml
+git commit -qam "rollback production web $S1 (pipeline 9)"
+confere "rollback repetido não desfaz"        "web=reg/web@sha256:aaa $S1" "$(roda rollback production)"
 printf 'images:\n- name: web\n' > apps/d/a/overlays/qa/kustomization.yaml && git commit -qam vazio
 confere "promoção sem imagem no qa falha"     "ERRO o qa ainda não tem"    "$(roda promocao production || true)"
 [ "$FALHAS" -eq 0 ] || exit 1

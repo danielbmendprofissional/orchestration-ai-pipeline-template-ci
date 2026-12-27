@@ -10,7 +10,21 @@
 #   k8s-linux  → checagens (UID 1000, sem root; por isso nada de `apk add`)
 #   k8s-build  → build das imagens com BuildKit rootless (mesmo desenho do job `build-image` do template)
 
+# Repete só falha de infraestrutura (runner, rede, API). Erro de script, teste ou gate não repete.
+default:
+  retry:
+    max: 2
+    when:
+      - runner_system_failure
+      - runner_external_dependency_failure
+      - runner_interrupted
+      - stuck_pending_with_matching_runners
+      - no_updates_running
+      - api_failure
+      - scheduler_failure
+
 variables:
+  GET_SOURCES_ATTEMPTS: "3"
   RUNNER_TAG: "k8s-linux"
   BUILD_RUNNER_TAG: "k8s-build"
 

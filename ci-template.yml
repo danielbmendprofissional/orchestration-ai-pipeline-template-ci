@@ -17,7 +17,24 @@ include:
       - /review/code-review.yml
       - /review/fechar-fatia.yml
 
+# Repete só falha de infraestrutura (runner, rede, API). Erro de script, teste ou gate não repete.
+default:
+  retry:
+    max: 2
+    when:
+      - runner_system_failure
+      - runner_external_dependency_failure
+      - runner_interrupted
+      - stuck_pending_with_matching_runners
+      - no_updates_running
+      - api_failure
+      - scheduler_failure
+
 variables:
+  # Tentativas em cada etapa do job que depende de rede (padrão do GitLab: 1)
+  GET_SOURCES_ATTEMPTS: "3"
+  ARTIFACT_DOWNLOAD_ATTEMPTS: "3"
+  RESTORE_CACHE_ATTEMPTS: "3"
   # Runners do cluster (executor Kubernetes, sem privileged): o geral (`k8s-linux`) roda todos os jobs,
   # menos o build da imagem, que roda no runner só de build (`k8s-build`, BuildKit rootless).
   RUNNER_TAG: "k8s-linux"

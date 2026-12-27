@@ -126,7 +126,18 @@
         git log --format='%H %s' -- "$1" | grep -F "$2" | head -1 | cut -d' ' -f1
       }
       ARTEFATO="$PIPELINE_TAG"
-      case "$PIPELINE_PROCESS" in
+      PROCESSO="$PIPELINE_PROCESS"
+      # Job repetido (retry) depois do commit: mantém o que este pipeline já gravou. Sem isso, o rollback
+      # repetido voltaria para a versão que acabou de sair.
+      FEITO=$(git log -1 --format=%H -- "$OVERLAY/kustomization.yaml")
+      case "$(git log -1 --format=%s "$FEITO")" in
+        "$PIPELINE_PROCESS $PIPELINE_ENV "*"(pipeline $CI_PIPELINE_ID)")
+          IMAGE_REFS=$(Imagens "$FEITO" "$OVERLAY/kustomization.yaml")
+          ARTEFATO=$(Sha "$FEITO")
+          PROCESSO=repetido
+          ;;
+      esac
+      case "$PROCESSO" in
         promocao)
           ORIGEM="$DEPLOY_OVERLAY_DIR/qa/kustomization.yaml"
           [ -f "$ORIGEM" ] || Erro "$ORIGEM não existe em $DEPLOY_REPO"

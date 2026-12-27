@@ -193,19 +193,40 @@ O job roda como **UID 1000** (não-root): não dá para `apk add`. O BuildKit ro
 
 ## Deploy (GitOps com Argo CD)
 
-Roda em `fluxo` (qa, ou produção com Atalho). A aprovação humana é da Esteira, antes do disparo: **não há `when: manual`**.
+Roda em `fluxo` (qa, ou produção com Atalho), `promocao` e `rollback`. A aprovação humana é da Esteira, antes do disparo: **não há `when: manual`**.
 
 **Por Destino.** O job `gerar-deploy` escreve um pipeline filho com `deploy-<destino>` + `smoke-<destino>` para cada Destino devolvido pela Esteira, em sequência por `ordem` (o 1º é canário: o próximo só começa se o deploy e o smoke do anterior passarem). O job `deploy` o dispara com `strategy: depend`. Os passos abaixo valem para cada Destino. O ZAP roda uma vez, contra o 1º Destino. Detalhes: `deploy/destinos.yml`. Teste do gerador: `sh tools/tests/destinos/run.sh`.
 
 1. **Clone** do repositório de deploy (`DEPLOY_REPO`, branch `DEPLOY_BRANCH`) com o **job token** do próprio job.
 2. **Kustomize**: `kustomize edit set image <app>=<repo>@<digest>` no overlay `<DEPLOY_OVERLAY_DIR>/<ambiente>`.
 3. **Commit e push** na branch do deploy (até 3 tentativas, com `pull --rebase`). Se o overlay já aponta para esse digest, não faz commit.
-4. **Argo CD**: baixa o CLI do próprio servidor, faz `app get --refresh` e `app wait --sync --health` (token só de leitura).
+4. **Argo CD**: baixa o CLI do próprio servidor, faz `app get --refresh` e `app wait --sync --health` (login com o `id_token` do job, só leitura; sem token guardado).
 5. **Confere** que a revisão sincronizada contém o commit do job.
 
 Nos manifests do repo de deploy, a imagem é só o nome da app (`image: api`) e o Deployment tem o mesmo nome. **Voltar versão** = reverter o commit no repo de deploy (o Argo aplica). O job não faz rollout nem rollback por `kubectl`. **Banco é só pra frente** (migrations expand/contract).
 
 Pré-requisitos fora do template: o job token do projeto precisa de escrita no repo de deploy (allowlist + permissão adicional no projeto `deploy`), e a NetworkPolicy do runner precisa liberar o `argocd-server`.
+
+### Promoção e rollback
+
+Não há build: o digest sai do histórico do repositório de deploy, que registra o que já rodou.
+
+- **`promocao`**: copia para o ambiente o digest que está no qa. `ARTEFATO_SHA` (opcional) escolhe um commit que o qa já recebeu.
+- **`rollback`**: volta para o conjunto de imagens anterior do ambiente (padrão `production`; para o qa, `PIPELINE_ENV=qa`). `ROLLBACK_SHA` (opcional) escolhe qual. Dois rollbacks em pipelines diferentes alternam entre as duas últimas versões.
+
+Nos repositórios da própria Esteira: **New pipeline** → `PIPELINE_PROCESS`.
+
+**Nomes por convenção** (nenhuma variável): o domínio é o grupo do GitLab e a app é o nome do projeto sem o prefixo `<domínio>-`. Disso saem a Application `<domínio>-<app>-<ambiente>` e a pasta `apps/<domínio>/<app>/overlays`. Projeto que foge do padrão declara só `APP_NAME`.
+
+## Retry
+
+| Camada | O que repete | Onde |
+|---|---|---|
+| Imagem do Pod | download que falhou, até 3 vezes ([pull policy](https://docs.gitlab.com/runner/executors/kubernetes/#set-a-pull-policy)) | `pull_policy` no config dos runners (repo `deploy`) |
+| Etapas do job | clone, artifacts e cache, até 3 vezes ([stages attempts](https://docs.gitlab.com/ci/runners/configure_runners/#job-stages-attempts)) | variáveis `*_ATTEMPTS` no `ci-template.yml` |
+| Job inteiro | até 2 vezes, só falha de runner, rede ou API ([retry](https://docs.gitlab.com/ci/yaml/#retry)) | `default:retry` nos pipelines |
+
+Erro de script, teste ou gate **não** repete. O `default` não passa para pipeline filho, por isso o bloco aparece em cada um. Deploy repetido depois do commit não recalcula a imagem (senão o rollback se desfaria): só espera o Argo.
 
 ## Segurança
 
@@ -252,12 +273,12 @@ O desenho anterior do template usava Docker-in-Docker (`privileged`) e `kubectl`
 | Imagem efêmera na `main` (health check) | Subia o container com `docker run` | Sai: o smoke no qa cobre |
 | `hml` | Ainda não existe overlay de `hml` no repo de deploy | — |
 
-O pipeline do **próprio** repositório do template (`.gitlab-ci.yml`) publica `security-scanner` e `opengrep` com Docker-in-Docker, no runner `self-hosted`. Não faz parte do que os projetos consomem, e continua como antes.
+O pipeline do **próprio** repositório do template (`.gitlab-ci.yml`) roda os testes e publica `security-scanner` e `opengrep` com BuildKit, nos mesmos runners do cluster.
 
 ## Setup único
 
 1. **Runners no cluster** (executor Kubernetes, sem `privileged`, instalados pelo Argo CD): `k8s-linux` (runner geral) e `k8s-build` (só o build de imagem, com a exceção de segurança do BuildKit rootless), ambos criados no grupo, sem "run untagged jobs". Os Pods de job rodam no namespace `gitlab-build`, no nó de CI.
-2. **Repositório de deploy** (`DEPLOY_REPO`): no projeto `deploy`, em Settings → CI/CD → Job token permissions, colocar o projeto consumidor na allowlist e ligar as duas permissões adicionais de escrita; o job token tem as mesmas permissões de quem iniciou o pipeline (precisa poder dar push na branch do deploy).
+2. **Repositório de deploy** (`DEPLOY_REPO`): no projeto `deploy-apps`, em Settings → CI/CD → Job token permissions, colocar o projeto consumidor na allowlist e ligar as duas permissões adicionais de escrita; o job token tem as mesmas permissões de quem iniciou o pipeline (precisa poder dar push na branch do deploy).
 3. **Argo CD**: o conector `gitlab-ci` no `dex.config`, uma linha no `argocd-rbac-cm` com o grupo do GitLab (o do domínio) (`applications, get` só do projeto Argo dele) e `ARGOCD_SERVER`. Nada para renovar.
 4. **Pull de imagem no cluster**: o repo de deploy tem o Secret `gitlab-registry` por namespace (deploy token do projeto com `read_registry`, selado com Sealed Secrets). O CI não toca no cluster.
 5. **Secret do banco** por namespace, fora do Git do template (criado/selado no repo de deploy): a app lê a connection string dele.

@@ -76,6 +76,18 @@
             - /deploy/kubernetes.yml
             - /verify/smoke-test.yml
 
+      default:
+        retry:
+          max: 2
+          when:
+            - runner_system_failure
+            - runner_external_dependency_failure
+            - runner_interrupted
+            - stuck_pending_with_matching_runners
+            - no_updates_running
+            - api_failure
+            - scheduler_failure
+
       workflow:
         rules:
           - when: always
@@ -127,11 +139,6 @@
             echo "  needs:"
             echo "    - smoke-$PREV"
           fi
-          echo "  retry:"
-          echo "    max: 1"
-          echo "    when:"
-          echo "      - runner_system_failure"
-          echo "      - stuck_or_timeout_failure"
           echo "  variables:"
           echo "    DESTINO: \"$NOME\""
           [ -z "$VARS" ] || printf '%s\n' "$VARS"

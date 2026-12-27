@@ -47,7 +47,7 @@ yq e '.' "$Y" > /dev/null 2>&1 && passa "YAML válido" || falha "YAML válido"
 [ "$(yq e '.deploy-local.variables.ARGOCD_APP' "$Y")" = "app-prod" ] && passa "ARGOCD_APP do local" || falha "ARGOCD_APP do local"
 [ "$(yq e '.deploy-aws.variables.DEPLOY_OVERLAY_DIR' "$Y")" = "apps/x/aws" ] && passa "DEPLOY_OVERLAY_DIR do aws" || falha "DEPLOY_OVERLAY_DIR do aws"
 [ "$(yq e '.smoke-local.variables.SMOKE_EXTRA_URLS' "$Y")" = "https://api.local.exemplo.dev/health" ] && passa "SMOKE_EXTRA_URLS no smoke" || falha "SMOKE_EXTRA_URLS no smoke"
-[ "$(yq e '.deploy-aws.retry.max' "$Y")" = "1" ] && passa "retry próprio por Destino" || falha "retry próprio por Destino"
+[ "$(yq e '.default.retry.max' "$Y")" = "2" ] && passa "retry de infraestrutura no pipeline gerado" || falha "retry de infraestrutura no pipeline gerado"
 tem c3 'APP_URL=https://local.exemplo.dev' deploy-destinos.env && passa "APP_URL do 1º Destino vai para o ZAP" || falha "APP_URL do 1º Destino vai para o ZAP"
 [ "$(yq e '.include[0].ref' "$Y")" = '$TEMPLATE_REF' ] && passa "include usa \$TEMPLATE_REF" || falha "include usa \$TEMPLATE_REF"
 for V in RUNNER_TAG PIPELINE_PROCESS PIPELINE_ENV PIPELINE_TAG FLAGS_ESTADO IMAGE_REFS; do

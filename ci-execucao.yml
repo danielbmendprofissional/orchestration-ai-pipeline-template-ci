@@ -32,6 +32,19 @@ include:
       - /deploy/destinos.yml
       - /verify/smoke-test.yml
 
+# Repete só falha de infraestrutura (runner, rede, API). Erro de script, teste ou gate não repete.
+default:
+  retry:
+    max: 2
+    when:
+      - runner_system_failure
+      - runner_external_dependency_failure
+      - runner_interrupted
+      - stuck_pending_with_matching_runners
+      - no_updates_running
+      - api_failure
+      - scheduler_failure
+
 variables:
   # Runner geral do cluster (jobs sem exceção de segurança) e runner só de build (BuildKit).
   RUNNER_TAG: $UP_RUNNER_TAG
