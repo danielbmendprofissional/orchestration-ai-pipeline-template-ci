@@ -93,7 +93,8 @@
           EF=/tmp/dotnet-tools/dotnet-ef
         fi
 
-        set -- --project "$EF_PROJECT" --startup-project "$EF_STARTUP_PROJECT" --configuration Release
+        # --no-build: a solution já foi compilada acima (EF_PROJECT precisa fazer parte dela)
+        set -- --project "$EF_PROJECT" --startup-project "$EF_STARTUP_PROJECT" --configuration Release --no-build
         if [ -n "${EF_CONTEXT:-}" ]; then
           set -- "$@" --context "$EF_CONTEXT"
         fi
