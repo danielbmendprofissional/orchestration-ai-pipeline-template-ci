@@ -80,6 +80,17 @@
         [ -n "$ok" ] || Erro "não consegui dar push em $DEPLOY_BRANCH de $DEPLOY_REPO (branch protegida ou sem permissão do job token?)"
         echo "[INFO] Commit $(git rev-parse --short HEAD) enviado para $DEPLOY_BRANCH"
       }
+      # >>> vencidos
+      ApagarVencidos() { # previews que passaram da validade (saem no commit seguinte)
+        AGORA=$(date +%s)
+        for f in previews/*/*/*/expira-em; do
+          if [ -f "$f" ] && [ "$(cat "$f")" -le "$AGORA" ]; then
+            echo "[INFO] preview vencido: ${f%/expira-em}"
+            git rm -r -q "${f%/expira-em}"
+          fi
+        done
+      }
+      # <<< vencidos
       EntrarNoArgo() { # baixa o CLI e troca o id_token do job por um token do Argo
         CURL_K=""; ARGO_K=""
         if [ "$ARGOCD_INSECURE" = "true" ]; then CURL_K="-k"; ARGO_K="--insecure"; fi

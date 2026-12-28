@@ -18,6 +18,7 @@ trecho() { # arquivo marcador
 trecho deploy/kubernetes.yml flags
 trecho deploy/preview.yml preview
 trecho deploy/kubernetes.yml leitura
+trecho deploy/kubernetes.yml vencidos
 # o script inteiro do controlar-pipeline
 tr -d '\r' < "$RAIZ/common/controlar-pipeline.yml" | yq '.[".controlar-pipeline"].script[0]' > "$TMP/controle.sh"
 
@@ -147,4 +148,9 @@ tem "uma réplica" 'replicas: 1' p.yaml
 grep -q 'namespace:' p.yaml && ko "sem namespace fixo (vem do Argo)" || ok "sem namespace fixo (vem do Argo)"
 preview b3 1 && ko "respeita o limite" || ok "respeita o limite"
 preview b2 1 && ok "atualizar o próprio preview não conta no limite" || ko "atualizar o próprio preview não conta no limite"
+mkdir -p v/previews/d/web/velho v/previews/d/web/novo
+(cd v && git init -q . && git config user.name t && git config user.email t@t \
+  && echo 1 > previews/d/web/velho/expira-em && echo 9999999999 > previews/d/web/novo/expira-em \
+  && git add -A && git commit -qm x && sh -c 'set -eu; . "$0"; ApagarVencidos' "$TMP/vencidos.sh" >/dev/null)
+[ ! -e v/previews/d/web/velho ] && [ -f v/previews/d/web/novo/expira-em ] && ok "apaga só o vencido" || ko "apaga só o vencido"
 [ "$FALHAS" -eq 0 ] || exit 1

@@ -8,7 +8,7 @@
 #
 #   preview          build do front → imagem :preview-<fatia>-<sha7> → pasta no repo de deploy → Argo
 #   preview-destroy  apaga a pasta da Fatia
-#   limpeza          agendamento no repo de deploy (.preview-limpeza): apaga as pastas vencidas
+#   vencidos         todo preview e preview-destroy, de qualquer app, apaga junto as pastas vencidas
 #   imagens          as tags preview-* saem pela política de limpeza do registry
 #
 #   PREVIEW_FATIA          código da Fatia em minúsculo (b2); o flag dela sobe ligado no preview
@@ -61,6 +61,7 @@
       printf '%s' "$REF" | grep -Eq '^[^,]+@sha256:[a-f0-9]{64}$' || Erro "referência inesperada para o preview: $IMAGE_REFS"
 
       Clonar
+      ApagarVencidos
       # >>> preview
       BASE="apps/$DOMINIO/$APP"
       [ -f "$BASE/base/kustomization.yaml" ] || Erro "$BASE/base não existe em $DEPLOY_REPO"
@@ -164,41 +165,10 @@
       APP="${APP_NAME:-${CI_PROJECT_NAME#"$DOMINIO"-}}"
       DIR="previews/$DOMINIO/$APP/$PREVIEW_FATIA"
       Clonar
-      if [ -d "$DIR" ]; then
-        git rm -r -q "$DIR"
-        Publicar "preview-destroy $DOMINIO/$APP/$PREVIEW_FATIA (pipeline $CI_PIPELINE_ID)"
-      else
-        echo "[INFO] $DIR não existe: nada a apagar"
-      fi
-
-# Agendamento no PRÓPRIO repo de deploy (um só para todas as apps).
-.preview-limpeza:
-  stage: deploy
-  image:
-    name: alpine/k8s:1.37.1
-    entrypoint: [""]
-  tags:
-    - $RUNNER_TAG
-  timeout: 10 minutes
-  variables:
-    GIT_STRATEGY: none
-    HOME: /tmp
-    DEPLOY_REPO: $CI_PROJECT_PATH
-    DEPLOY_BRANCH: main
-  script:
-    - !reference [.deploy-lib, script]
-    - |
-      set -eu
-      Clonar
-      AGORA=$(date +%s)
-      for f in previews/*/*/*/expira-em; do
-        if [ -f "$f" ] && [ "$(cat "$f")" -le "$AGORA" ]; then
-          echo "[INFO] vencido: ${f%/expira-em}"
-          git rm -r -q "${f%/expira-em}"
-        fi
-      done
+      ApagarVencidos
+      if [ -d "$DIR" ]; then git rm -r -q "$DIR"; else echo "[INFO] $DIR não existe"; fi
       if git diff --cached --quiet; then
-        echo "[INFO] nenhum preview vencido"
+        echo "[INFO] nada a apagar"
       else
-        Publicar "limpeza de previews vencidos (pipeline $CI_PIPELINE_ID)"
+        Publicar "preview-destroy $DOMINIO/$APP/$PREVIEW_FATIA (pipeline $CI_PIPELINE_ID)"
       fi

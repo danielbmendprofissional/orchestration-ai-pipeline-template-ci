@@ -22,7 +22,7 @@
 #   rotulo             bot ou New pipeline  dá a versão X.Y.Z a uma imagem já publicada, sem rebuild
 #   preview            bot ou New pipeline  build do front da branch e ambiente temporário
 #   preview-destroy    bot ou New pipeline  apaga o preview
-# (a `limpeza` de previews vencidos é um agendamento no repo de deploy, ver deploy/preview.yml)
+# (os previews vencidos são apagados pelo próprio `preview` e `preview-destroy`)
 #
 # Nos processos do bot, ESTEIRA_URL é obrigatória: o `esteira-abrir` (contrato
 # /api/pipeline/v2, docs/contrato-pipeline-v2.md) recusa quando não há Entrega

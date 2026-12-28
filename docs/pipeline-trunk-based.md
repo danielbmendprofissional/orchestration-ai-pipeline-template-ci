@@ -16,7 +16,6 @@ Só existem `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch.** O Art
 | push em `feature/*`, `hotfix/*` | `mr` | ninguém: é CI |
 | push na `main` (merge feito pelo bot) | `main` | ninguém: é CI |
 | trigger do bot da Esteira | `fluxo`, `promocao`, `liberacao`, `flag`, `rollback`, `rotulo`, `preview`, `preview-destroy` | a Esteira, depois da aprovação humana registrada nela |
-| agendamento no repo de deploy | limpeza dos previews | o job de limpeza |
 | tela do GitLab (`web`/`api`) | só com `ESTEIRA_FALLBACK=true` (repositórios da própria Esteira), na `main`; publica o commit escolhido (`fluxo`), sem variável obrigatória | você, manual |
 
 **Disparo manual na tela do GitLab não publica** em nenhum outro repositório (fail-closed). Push de tag nunca dispara pipeline: a tag `fluxo/<id>` (ref temporária do Fluxo) e a tag de versão `X.Y.Z` (sem "v") são criadas pelo bot.
@@ -34,8 +33,8 @@ Só existem `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch.** O Art
 | `rollback` | imagem (resolve), deploy, smoke | redeploy do SHA anterior **só no Ambiente afetado**; sem migrations, sem gate de segurança |
 | `rotulo` | imagem | `:SHA` ganha `:X.Y.Z` (mesmo digest) e o bot cria a tag git `X.Y.Z` no commit |
 | `preview` | build do front em modo preview, imagem, deploy | nginx mínimo no namespace `preview` do cluster `esteira-nao-prod`, sem API nem banco |
+| previews vencidos (7 dias) | — | saem no próximo `preview` ou `preview-destroy`; as tags `preview-*`, pela política de limpeza do registry |
 | `preview-destroy` | destroy | apaga o preview (e o `review-<fatia>` se existir) no merge ou MR fechada |
-| limpeza (repo de deploy) | limpeza-previews | apaga previews vencidos (7 dias); as tags `preview-*` saem pela política de limpeza do registry |
 
 ## Regras
 
