@@ -30,9 +30,9 @@ Só existem `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch.** O Art
 | `fluxo` | build, imagem (`:SHA`), trivy da imagem, gate, deploy, smoke, ZAP **ativo** (qa), gate do DAST | Artefato oficial + deploy no `qa`. Com Atalho (hotfix, ordem superior) vai direto a produção |
 | `promocao` | imagem (resolve), trivy, gate, deploy, smoke, ZAP **passivo** (hml) | o **mesmo** Artefato, por digest, em hml ou produção. Produção sobe com **todos os flags desligados** |
 | `liberacao` | flag, smoke (só leitura), ZAP passivo | liga os flags das Fatias escolhidas em produção, uma vez para o conjunto |
-| `flag` | flag | altera (ou só lê, `FLAG_READ_ONLY=true`) o estado dos flags de um Ambiente; sem smoke nem ZAP |
+| `flag` | flag | altera o estado dos flags de um Ambiente; sem smoke nem ZAP |
 | `rollback` | imagem (resolve), deploy, smoke | redeploy do SHA anterior **só no Ambiente afetado**; sem migrations, sem gate de segurança |
-| `rotulo` | imagem | `:SHA` ganha `:X.Y.Z` (mesmo digest) e o bot cria a tag git `X.Y.Z` no commit |
+| `rotulo` | imagem | refaz o rótulo que falhou na produção: `:SHA` ganha `:X.Y.Z` (mesmo digest) e nasce a tag git `X.Y.Z` |
 | `preview` | build do front em modo preview, imagem, deploy | nginx mínimo no namespace `preview` do cluster `esteira-nao-prod`, sem API nem banco |
 | previews vencidos (7 dias) | — | saem no próximo `preview` ou `preview-destroy`; as tags `preview-*`, pela política de limpeza do registry |
 | `preview-destroy` | destroy | apaga o preview (e o `review-<fatia>` se existir) no merge ou MR fechada |
@@ -46,7 +46,7 @@ Só existem `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch.** O Art
 - **Ocupação por Projeto** (decisão da Esteira): `qa` sem fila (Artefato novo supera o anterior; a Esteira cancela o pipeline antigo, e `smoke`/`ZAP` são `interruptible`); `hml` e produção um por vez. O `resource_group` `deploy-<ambiente>` impede dois deploys (ou um deploy e um flag) simultâneos no mesmo Ambiente.
 - **Banco só pra frente.** Migrations `expand` com a feature; o `contract` nunca no mesmo deploy da feature. Rollback não roda migrations nem desfaz o schema, e um `contract` invalida o rollback para versões anteriores a ele (a Esteira avisa ou bloqueia).
 - **Artefato único.** O build do merge na `main` NÃO é o Artefato: a imagem oficial é reconstruída no `fluxo`, sobre o SHA registrado (lockfiles e imagem base fixada por digest reduzem a diferença). O que importa é o mesmo Artefato percorrer qa, hml e produção.
-- **Versão `X.Y.Z`, sem "v"**, só nasce na confirmação em produção (Esteira); o rótulo é aplicado pelo processo `rotulo`.
+- **Versão `X.Y.Z`, sem "v"**, só nasce na confirmação em produção (Esteira); o rótulo sai na própria pipeline de produção; o processo `rotulo` só refaz o que falhou.
 - **Repositórios da própria Esteira** (`ESTEIRA_FALLBACK=true`) ficam fora do esquema: sem `esteira-abrir`, promoção manual na tela do GitLab, flags por variável `FEATURE_FLAGS`.
 
 ## DAST

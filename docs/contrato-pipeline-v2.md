@@ -22,7 +22,6 @@ Corpo (JSON):
 | `pipeline_id` | `CI_PIPELINE_ID` |
 | `versao` | `X.Y.Z` (sem "v"), só no `rotulo` |
 | `atalho_por`, `atalho_motivo` | obrigatórios quando o `fluxo` vai direto a produção (Atalho) |
-| `flag_somente_leitura` | `true` no `flag` de leitura |
 
 Resposta `200` (JSON):
 
@@ -44,9 +43,8 @@ A Esteira recusa (`4xx`) quando: não há Entrega aberta para o Projeto e o SHA;
 | `FLUXO_SHA` | `fluxo`: o SHA escolhido (último com pipeline verde); o `ref` é a tag `fluxo/<id>` criada para ele |
 | `ARTEFATO_SHA` | `promocao`, `rotulo` |
 | `ROLLBACK_SHA`, `ROLLBACK_MOTIVO` | `rollback` |
-| `PIPELINE_VERSION` | `rotulo` (`X.Y.Z`) |
+| `PIPELINE_VERSION` | `promocao` e `fluxo` de produção (o rótulo sai na própria pipeline) e `rotulo` (`X.Y.Z`) |
 | `ATALHO_POR`, `ATALHO_MOTIVO` | `fluxo` direto em produção |
-| `FLAG_READ_ONLY` | `flag` de leitura (`true`) |
 | `PREVIEW_FATIA` | `preview`, `preview-destroy` (`b2`, minúsculo) |
 
 O bot também cria e apaga a tag `fluxo/<id>`, cria a tag de versão `X.Y.Z` (protegida) pelo job `rotulo`, comenta, fecha, reabre e mergeia a MR, e cancela pipelines superados no `qa`.

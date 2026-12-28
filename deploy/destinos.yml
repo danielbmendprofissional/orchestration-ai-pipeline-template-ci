@@ -184,13 +184,19 @@
           echo "[INFO] DAST $ZAP_MODE depois de smoke-$PREV" ;;
       esac
 
-      # promoção com PIPELINE_VERSION: rotula o que o 1º Destino recebeu, depois do smoke do último
-      if [ "${PIPELINE_PROCESS:-}" = "promocao" ] && [ -n "${PIPELINE_VERSION:-}" ] && [ "$QTD" -gt 0 ]; then
+      # produção com PIPELINE_VERSION (promoção ou Atalho): rotula o que o 1º Destino recebeu, depois do smoke
+      # do último. allow_failure: a produção já está no ar; rótulo que falhou é refeito pelo processo `rotulo`.
+      case "${PIPELINE_PROCESS:-}:${PIPELINE_ENV:-}" in
+        promocao:*|fluxo:production) ROTULA=true ;;
+        *) ROTULA=false ;;
+      esac
+      if [ "$ROTULA" = "true" ] && [ -n "${PIPELINE_VERSION:-}" ] && [ "$QTD" -gt 0 ]; then
         {
           echo ""
           echo "rotulo-imagem:"
           echo "  extends: .rotulo-imagem"
           echo "  stage: verify"
+          echo "  allow_failure: true"
           echo "  needs:"
           echo "    - deploy-$PRIMEIRO"
           echo "    - job: smoke-$PREV"
@@ -201,6 +207,7 @@
           echo "rotulo-versao:"
           echo "  extends: .rotulo-versao"
           echo "  stage: verify"
+          echo "  allow_failure: true"
           echo "  needs:"
           echo "    - rotulo-imagem"
           echo "  variables:"

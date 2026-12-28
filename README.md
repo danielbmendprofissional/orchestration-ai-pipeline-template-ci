@@ -290,7 +290,7 @@ Com `FECHAR_FATIA_ENABLED: "true"`, o push na `main` (o merge de uma MR, feito p
 Nada fora do Argo CD mexe no cluster: o CI só escreve no Git.
 
 - **Flags** (`flag`, `liberacao` e o que vier no `fluxo`/`promocao`): o estado completo do ambiente (`FLAGS_ESTADO`, vindo da Esteira; nos repositórios dela, `FEATURE_FLAGS`) vira `features.env` no overlay, lido pelo `configMapGenerator` `<app>-features`. O nome do ConfigMap leva o hash do conteúdo, então mudar um flag troca os Pods. A base da app só referencia `<app>-features` (`optional: true`). `rollback` não mexe em flag. `FLAG_READ_ONLY=true` publica `flags-real.json` com o que está no Git.
-- **Rótulo** (`rotulo`, [deploy/rotulo.yml](deploy/rotulo.yml)): `:X.Y.Z` no mesmo digest de `:SHA`, sem rebuild (`crane tag`), e a tag git com a release (job token). Versão usada não muda de imagem. Na mão, é `promocao` com `PIPELINE_VERSION`: rotula o que foi promovido, sem informar commit. O processo `rotulo` avulso é o que a Esteira usa.
+- **Rótulo** ([deploy/rotulo.yml](deploy/rotulo.yml)): `:X.Y.Z` no mesmo digest de `:SHA`, sem rebuild (`crane tag`), e a tag git com a release (job token). Sai na própria pipeline de produção, quando ela recebe `PIPELINE_VERSION` (a Esteira envia; na mão, `promocao` com a variável). Se falhar, a produção não fica vermelha e o processo `rotulo` refaz. Versão usada não muda de imagem.
 - **Preview** ([deploy/preview.yml](deploy/preview.yml)): só o front, sem API nem banco. O projeto declara `PREVIEW_BUILD_COMMAND` (default `build:preview`). O repo de deploy precisa do overlay `qa` (o Ingress é copiado dele); a plataforma precisa do ApplicationSet de previews e do namespace `app-preview`.
 
 ## Fora desta versão

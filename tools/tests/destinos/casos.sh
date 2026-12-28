@@ -109,7 +109,12 @@ saiu cv 0 && passa "exit 0" || falha "exit 0"
 [ "$(yq e '.rotulo-versao.variables.PIPELINE_VERSION' "$TMP/cv/deploy-destinos.yml")" = "1.2.0" ] && passa "leva a versão" || falha "leva a versão"
 export PIPELINE_PROCESS=fluxo
 roda cf 'null'
-tem cf 'rotulo-imagem:' deploy-destinos.yml && falha "fluxo não rotula" || passa "fluxo não rotula"
+tem cf 'rotulo-imagem:' deploy-destinos.yml && falha "fluxo do qa não rotula" || passa "fluxo do qa não rotula"
+export PIPELINE_ENV=production
+roda ca 'null'
+[ "$(yq e '.rotulo-imagem.allow_failure' "$TMP/ca/deploy-destinos.yml")" = "true" ] && passa "Atalho rotula, sem derrubar a produção" || falha "Atalho rotula, sem derrubar a produção"
+[ "$(yq e '.rotulo-versao.allow_failure' "$TMP/ca/deploy-destinos.yml")" = "true" ] && passa "a release também não derruba" || falha "a release também não derruba"
+unset PIPELINE_ENV
 unset PIPELINE_PROCESS PIPELINE_VERSION
 
 echo

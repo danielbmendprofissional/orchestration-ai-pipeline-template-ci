@@ -17,7 +17,6 @@ trecho() { # arquivo marcador
 }
 trecho deploy/kubernetes.yml flags
 trecho deploy/preview.yml preview
-trecho deploy/kubernetes.yml leitura
 trecho deploy/kubernetes.yml vencidos
 trecho deploy/rotulo.yml rotulo
 # o script inteiro do controlar-pipeline
@@ -103,10 +102,6 @@ flags rollback "B2=true" && cmp -s antes.env $O/features.env && ok "rollback nã
 flags flag "B2=sim" && ko "valor inválido é recusado" || ok "valor inválido é recusado"
 flags liberacao "B2=true; rm -rf /=true" && ko "código inválido é recusado" || ok "código inválido é recusado"
 
-flags flag "B2=true"
-env PIPELINE_PROCESS=flag FLAG_READ_ONLY=true PIPELINE_ENV=qa OVERLAY=$O CI_PROJECT_DIR="$TMP" \
-  sh -c 'set -eu; . "$0"' "$TMP/leitura.sh" > saida.txt 2>&1
-tem "leitura publica o estado do Git" '"Features__B2": "true"' flags-real.json
 
 controle() { # VAR=valor... (disparo manual de repositório da própria Esteira)
   rm -rf c && mkdir c
@@ -118,7 +113,6 @@ recusa() { d="$1"; shift; if controle "$@"; then ko "$d"; else ok "$d"; fi; }
 aceita "flag com o estado" PIPELINE_PROCESS=flag FEATURE_FLAGS=B2=true
 tem "flag leva o estado" 'FLAGS_ESTADO=B2=true' c/context.env
 recusa "flag sem FEATURE_FLAGS não apaga tudo" PIPELINE_PROCESS=flag
-aceita "leitura de flag não exige o estado" PIPELINE_PROCESS=flag FLAG_READ_ONLY=true
 aceita "liberação" PIPELINE_PROCESS=liberacao FEATURE_FLAGS=B2=true
 tem "liberação é em production" 'PIPELINE_ENV=production' c/context.env
 tem "liberação tem DAST passivo" 'ZAP_MODE=passive' c/context.env

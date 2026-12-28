@@ -8,7 +8,8 @@
 #   PIPELINE_VERSION  X.Y.Z, sem "v". Uma versão nunca muda de imagem.
 #   ARTEFATO_SHA      o commit publicado (processo `rotulo`, usado pela Esteira)
 #
-# Na mão não precisa de SHA: `promocao` com PIPELINE_VERSION rotula o que foi promovido (deploy/destinos.yml).
+# Na produção o rótulo sai na própria pipeline (`promocao`, ou `fluxo` do Atalho, com PIPELINE_VERSION:
+# deploy/destinos.yml). O processo `rotulo` fica para refazer o que falhou.
 #
 # A tag git é criada com o job token, em nome de quem disparou: se X.Y.Z for tag protegida, essa pessoa
 # (ou o bot) precisa estar em "Allowed to create".
@@ -78,6 +79,8 @@
   variables:
     HOME: /tmp
   script:
+    - |
+      [ -n "${ROTULO_SHA:-}" ] || { echo "[ERRO] a imagem não foi rotulada: sem tag e sem release"; exit 1; }
     - echo "[INFO] tag git e release $PIPELINE_VERSION no commit $ROTULO_SHA"
   release:
     tag_name: $PIPELINE_VERSION

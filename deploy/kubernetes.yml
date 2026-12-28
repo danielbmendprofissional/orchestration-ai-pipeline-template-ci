@@ -14,7 +14,7 @@
 # lido pelo configMapGenerator "<app>-features". O kustomize põe o hash do conteúdo no nome do ConfigMap,
 # então mudar um flag troca os Pods, sem kubectl. Os Deployments da base referenciam "<app>-features"
 # (envFrom, optional). O rollback não mexe em flag: flag é do ambiente, não da imagem.
-# FLAG_READ_ONLY=true só publica o estado que está no Git (flags-real.json).
+# A Esteira confere os flags lendo o features.env no repositório de deploy, sem pipeline.
 # A aprovação humana é da Esteira, antes do disparo.
 #
 # Sequência:
@@ -169,17 +169,6 @@
       # ------------------------------------------------------------
       Clonar
       [ -f "$OVERLAY/kustomization.yaml" ] || Erro "$OVERLAY/kustomization.yaml não existe em $DEPLOY_REPO"
-
-      # >>> leitura
-      if [ "${FLAG_READ_ONLY:-false}" = "true" ] && [ "$PIPELINE_PROCESS" = "flag" ]; then
-        jq -Rn '[inputs | select(length > 0) | index("=") as $i | {(.[:$i]): .[$i+1:]}] | add // {}' \
-          < "$([ -f "$OVERLAY/features.env" ] && echo "$OVERLAY/features.env" || echo /dev/null)" > "$CI_PROJECT_DIR/flags-real.json"
-        echo "[INFO] Flags de $PIPELINE_ENV no Git:"
-        cat "$CI_PROJECT_DIR/flags-real.json"
-        : > "$CI_PROJECT_DIR/deploy.env"
-        exit 0
-      fi
-      # <<< leitura
 
       # >>> alvo
       # Qual imagem vai para o ambiente. No fluxo é a que o job de imagem acabou de publicar; na promoção
@@ -336,12 +325,10 @@
       fi
 
       # o rótulo da promoção (deploy/rotulo.yml) marca exatamente o que foi promovido
-      if [ "$PIPELINE_PROCESS" = "promocao" ]; then
+      if [ "$PIPELINE_PROCESS" = "promocao" ] || [ "$PIPELINE_PROCESS:$PIPELINE_ENV" = "fluxo:production" ]; then
         printf 'ARTEFATO=%s\nROTULO_REFS=%s\n' "$ARTEFATO" "$IMAGE_REFS" >> "$CI_PROJECT_DIR/deploy.env"
       fi
       echo "[INFO] $PIPELINE_PROCESS de $ARTEFATO concluído em $PIPELINE_ENV"
   artifacts:
-    paths:
-      - flags-real.json
     reports:
       dotenv: deploy.env
