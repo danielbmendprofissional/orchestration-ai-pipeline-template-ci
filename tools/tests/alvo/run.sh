@@ -30,7 +30,7 @@ grava qa bbb $S2
 roda() { # processo ambiente [VAR=valor]
   P="$1"; A="$2"; shift 2
   env PIPELINE_PROCESS="$P" PIPELINE_ENV="$A" PIPELINE_TAG=x CI_PIPELINE_ID=9 DEPLOY_OVERLAY_DIR=apps/d/a/overlays DEPLOY_REPO=r \
-    OVERLAY=apps/d/a/overlays/$A "$@" sh -c 'set -eu; Erro() { echo "ERRO $*"; exit 1; }; . "$0"; echo "$IMAGE_REFS $ARTEFATO"' "$TMP/alvo.sh"
+    OVERLAY=apps/d/a/overlays/$A "$@" sh -c 'set -euo pipefail; Erro() { echo "ERRO $*"; exit 1; }; . "$0"; echo "$IMAGE_REFS $ARTEFATO"' "$TMP/alvo.sh"
 }
 FALHAS=0
 confere() { # descrição esperado obtido
@@ -53,4 +53,11 @@ confere "promoção ignora commit só de flags"  "web=reg/web@sha256:ccc $S2" "$
 confere "rollback ignora commit só de flags"  "web=reg/web@sha256:bbb $S2" "$(roda rollback qa)"
 printf 'images:\n- name: web\n' > apps/d/a/overlays/qa/kustomization.yaml && git commit -qam vazio
 confere "promoção sem imagem no qa falha"     "ERRO o qa ainda não tem"    "$(roda promocao production || true)"
+# o mesmo artefato publicado duas vezes (Entrega reaberta): vale o mais novo, sem o job morrer com 141 (SIGPIPE).
+# O assunto longo garante que a busca não caiba no buffer do pipe.
+S4=4444444444444444444444444444444444444444
+LONGO=$(printf '%070000d' 0)
+grava qa ddd "$S4 $LONGO"
+grava qa eee "$S4 $LONGO"
+confere "promoção de artefato republicado"    "web=reg/web@sha256:eee $S4" "$(roda promocao production ARTEFATO_SHA=$S4 | cut -c1-200 || echo "saiu $?")"
 [ "$FALHAS" -eq 0 ] || exit 1

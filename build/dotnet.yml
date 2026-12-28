@@ -43,7 +43,7 @@
       echo "[INFO] DOTNET_APPS     : $DOTNET_APPS"
 
       RESTORE_ARGS=""
-      if find . -name packages.lock.json -not -path './.nuget/*' | grep -q .; then
+      if [ -n "$(find . -name packages.lock.json -not -path './.nuget/*')" ]; then
         RESTORE_ARGS="--locked-mode"
         echo "[INFO] packages.lock.json encontrado — restore em --locked-mode"
       fi

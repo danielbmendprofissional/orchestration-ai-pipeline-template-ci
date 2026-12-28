@@ -189,7 +189,8 @@
       }
       Sha() { git log -1 --format=%s "$1" | grep -oE '[0-9a-f]{40}' | head -1 || true; }
       Commit() { # arquivo sha -> commit mais novo do arquivo cujo assunto cita o SHA
-        git log --format='%H %s' -- "$1" | grep -F "$2" | head -1 | cut -d' ' -f1
+        # sem pipe para head: com pipefail, o mesmo artefato publicado duas vezes mataria o job (SIGPIPE, 141)
+        git log -1 --format=%H --fixed-strings --grep="$2" -- "$1"
       }
       ARTEFATO="$PIPELINE_TAG"
       PROCESSO="$PIPELINE_PROCESS"
