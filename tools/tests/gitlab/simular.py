@@ -239,5 +239,14 @@ erros += cenario("ci-template.yml", "pai · web (Run pipeline) com fallback", {*
                  ["controlar-pipeline", "disparar-execucao"])
 erros += cenario("ci-template.yml", "pai · web sem fallback", {**PAI, "ESTEIRA_FALLBACK": "false", "CI_PIPELINE_SOURCE": "web", "CI_COMMIT_BRANCH": "main"},
                  [], ["controlar-pipeline", "disparar-execucao"])
+# as variáveis que o disparo repassa precisam ser definidas por algum script do pai (senão o filho pula jobs calado)
+_, pj = junta("ci-template.yml")
+script_pai = "\n".join(resolve(pj, pj["controlar-pipeline"].get("script") or pj[".controlar-pipeline"]["script"]))
+for nome, valor in pj["disparar-execucao"]["variables"].items():
+    if str(valor).startswith("$CTL_"):
+        var = str(valor)[5:]
+        if not re.search(r"\b(Def|DefineVariavel) " + var + r"\b", script_pai):
+            print("ERRO: o controlar-pipeline não define " + var)
+            erros.append(var)
 print("\n" + ("FALHOU" if erros else "OK: todos os cenários criam um pipeline coerente"))
 sys.exit(1 if erros else 0)

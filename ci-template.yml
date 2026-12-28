@@ -106,6 +106,10 @@ fechar-fatia:
 # ============================================================
 controlar-pipeline:
   extends: .controlar-pipeline
+  script:
+    - !reference [.controlar-pipeline, script]
+    # valida a tecnologia e define BUILD_DOTNET/BUILD_ANGULAR/DEPLOY_KIND: sem isto o filho não compila nada
+    - !reference [.definir-kind, script]
   rules: !reference [.rules-controlar-pipeline, rules]
 
 # ============================================================
