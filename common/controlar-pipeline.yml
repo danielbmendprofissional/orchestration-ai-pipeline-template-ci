@@ -212,7 +212,14 @@
               '{process:$process, env:$env, entrega_id:$entrega, fluxo_id:$fluxo, sha:$sha, projeto:$projeto,
                 pipeline_id:$pipeline, versao:$versao, atalho_por:$atalho_por, atalho_motivo:$atalho_motivo,
                 flag_somente_leitura:($leitura=="true")}')
-            HTTP=$(curl -sS -o resposta.json -w '%{http_code}' --max-time 30 -X POST \
+            # Esteira atrás do Ingress de um cluster local: mesmas variáveis de grupo do smoke
+            set --
+            [ -z "${INGRESS_CONNECT_TO:-}" ] || set -- "$@" --connect-to "::$INGRESS_CONNECT_TO"
+            if [ -n "${INGRESS_CA_CERT:-}" ]; then
+              printf '%s' "$INGRESS_CA_CERT" | base64 -d > /tmp/ingress-ca.crt
+              set -- "$@" --cacert /tmp/ingress-ca.crt
+            fi
+            HTTP=$(curl "$@" -sS -o resposta.json -w '%{http_code}' --max-time 30 -X POST \
               "${ESTEIRA_URL%/}/api/pipeline/v2/abrir" \
               -H "Authorization: Bearer $ESTEIRA_ID_TOKEN" -H 'Content-Type: application/json' -d "$BODY" || echo 000)
             if [ "$HTTP" != "200" ]; then

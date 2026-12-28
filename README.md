@@ -157,7 +157,7 @@ Substituir `hardening-uri`/`hardening-locations`/`security-headers` remove as pr
 | `APP_URL` | Opcional. Sem ela, o deploy usa o host do Ingress do overlay e o passa ao smoke e ao ZAP |
 | `DAST_ENABLED` | `"true"` liga o ZAP no qa (padrão `"false"`: o scan ativo é demorado) |
 | `OPENAPI_PATH` | Projeto de API (ex: `/openapi/v1.json`): o ZAP faz o scan de API guiado pelo documento |
-| `INGRESS_CONNECT_TO` | Grupo, só em cluster local: `traefik.kube-system.svc:443`. O `curl` do smoke conecta aí |
+| `INGRESS_CONNECT_TO` | Grupo, só em cluster local: `traefik.kube-system.svc:443`. O `curl` do smoke e o do `esteira-abrir` conectam aí |
 | `INGRESS_CA_CERT` | Grupo, só com autoridade local: certificado público da CA em base64 (Variable, Masked and hidden) |
 | `SMOKE_EXTRA_URLS` | Opcional: URLs completas a mais pro smoke-test, separadas por espaço (monorepo: a API no host próprio) |
 
@@ -263,6 +263,19 @@ Scan local, fora da esteira (mesmas ferramentas e versões, via Docker), a parti
 ```
 dotnet run --project tools/security-scanner/src/SecurityScanner.Cli -- scan --target-path C:\caminho\projeto --export json,pdf
 ```
+
+### App gerenciado: nada publica fora da Esteira
+
+O template recusa disparo manual, mas `ESTEIRA_FALLBACK` é uma variável e
+[variável de pipeline vence a do arquivo](https://docs.gitlab.com/ci/variables/#cicd-variable-precedence), inclusive as
+predefinidas: checagem dentro do template não basta. Quem fecha é o GitLab, em todo app gerenciado:
+
+1. **Developer sem escrita no `deploy-apps`.** O [job token tem as permissões de quem disparou](https://docs.gitlab.com/ci/jobs/ci_job_token/):
+   mesmo editando o `.gitlab-ci.yml` numa branch, não publica. É a trava principal.
+2. **[Papel mínimo para usar variáveis de pipeline](https://docs.gitlab.com/ci/variables/#restrict-pipeline-variables) =
+   `Maintainer`** (o bot é `Maintainer`). A conferir com o bot: se vale também para o disparo por trigger token.
+
+O Owner continua conseguindo (ADR-0021 da Esteira). Os repositórios da própria Esteira são a exceção e usam o fallback.
 
 ## Gate de code review (opt-in)
 
