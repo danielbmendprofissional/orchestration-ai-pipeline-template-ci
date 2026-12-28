@@ -239,6 +239,24 @@
       # ------------------------------------------------------------
       # 4. Saída
       # ------------------------------------------------------------
+      # Mesmo conteúdo (árvore do Git) já aprovado no CI da branch: a main não repete build, testes e
+      # scans, só registra o commit. Sem o registro, ou se não der para conferir, roda tudo.
+      TREE=""
+      case "$PROCESS" in
+        mr|main) TREE=$(git -c safe.directory="$CI_PROJECT_DIR" rev-parse 'HEAD^{tree}' 2>/dev/null || true) ;;
+      esac
+      if [ "$PROCESS" = "main" ] && [ -n "$TREE" ]; then
+        HTTP=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -H "JOB-TOKEN: $CI_JOB_TOKEN" \
+          "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/ci-aprovado-arvore/$TREE/ok" || echo 000)
+        case "$HTTP" in
+          200|302)
+            PROCESS=main-aprovado
+            echo "[INFO] Conteúdo $TREE já aprovado no CI da branch: só registra o commit"
+            ;;
+          *) echo "[INFO] Conteúdo $TREE sem CI aprovado (HTTP $HTTP): CI completo" ;;
+        esac
+      fi
+
       ZAP_MODE=none
       case "$PROCESS:$ENV_NAME" in
         fluxo:qa) ZAP_MODE=active ;;
@@ -259,6 +277,7 @@
       Def PIPELINE_PROCESS "$PROCESS"
       Def PIPELINE_ENV "$ENV_NAME"
       Def PIPELINE_TAG "$TAG"
+      Def PIPELINE_TREE "$TREE"
       Def FLAGS_ESTADO "$FLAGS_ESTADO"
       Def ZAP_MODE "$ZAP_MODE"
       Def SKIP_REPORT "${SKIP_REPORT:-false}"
@@ -285,22 +304,16 @@
 # ============================================================
 # Valida o contrato mínimo do projeto consumidor antes de disparar o pipeline
 # filho — erro de configuração aparece aqui, não no meio do build.
+# Não é um job: o script roda no fim do controlar-pipeline (um pod a menos por pipeline).
 .definir-kind:
-  stage: kind
-  image: alpine:3.22
-  tags:
-    - $RUNNER_TAG
-  variables:
-    GIT_STRATEGY: none
   script:
     - |
       set -eu
-      rm -f context.env || true
 
       echo "======================================"
       echo "= DEFININDO BUILD_KIND / DEPLOY_KIND"
       echo "======================================"
-      echo "[INFO] PIPELINE_ENV   : ${PIPELINE_ENV:-<sem ambiente>}"
+      echo "[INFO] PIPELINE_ENV   : ${ENV_NAME:-<sem ambiente>}"
       echo "[INFO] APP_TECHNOLOGY : ${APP_TECHNOLOGY:-}"
 
       DefineVariavel() {
@@ -375,6 +388,3 @@
         case "$key" in CTL_*) continue ;; esac
         printf "[INFO] %-20s: %s\n" "$key" "$value"
       done < context.env
-  artifacts:
-    reports:
-      dotenv: context.env

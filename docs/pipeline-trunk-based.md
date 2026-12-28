@@ -26,7 +26,7 @@ Só existem `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch.** O Art
 | Processo | Jobs | Efeito |
 |---|---|---|
 | `mr` | build, testes, scans de código, gate (**só avisa**) | a MR já nasce testada; nada é publicado |
-| `main` | build, testes, scans de código, gate (**bloqueia**), sem imagem | sem push no registry, sem deploy, sem Artefato oficial. `main` vermelha = a Esteira não abre Entrega |
+| `main` | build, testes, scans de código, gate (**bloqueia**), sem imagem | sem push no registry, sem deploy, sem Artefato oficial. `main` vermelha = a Esteira não abre Entrega. Conteúdo idêntico ao já aprovado na branch (gate limpo) não é reprocessado: só registra o commit |
 | `fluxo` | build, imagem (`:SHA`), trivy da imagem, gate, deploy, smoke, ZAP **ativo** (qa), gate do DAST | Artefato oficial + deploy no `qa`. Com Atalho (hotfix, ordem superior) vai direto a produção |
 | `promocao` | imagem (resolve), trivy, gate, deploy, smoke, ZAP **passivo** (hml) | o **mesmo** Artefato, por digest, em hml ou produção. Produção sobe com **todos os flags desligados** |
 | `liberacao` | flag, smoke (só leitura), ZAP passivo | liga os flags das Fatias escolhidas em produção, uma vez para o conjunto |

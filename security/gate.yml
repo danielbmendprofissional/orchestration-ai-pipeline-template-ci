@@ -47,6 +47,8 @@
         set -- "$@" --warn-only
       fi
       security-scanner aggregate "$@"
+      # só chega aqui com o gate limpo (reprovado sai antes): é o que o registrar-ci-aprovado confere no MR
+      : > security-report/aprovado
   artifacts:
     when: always
     expire_in: 30 days

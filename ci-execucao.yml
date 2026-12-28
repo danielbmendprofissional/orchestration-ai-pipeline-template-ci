@@ -279,11 +279,22 @@ registrar-ci-aprovado:
     - |
       set -eu
       echo "$CI_COMMIT_SHA pipeline $CI_PIPELINE_ID" > /tmp/ok
-      curl -fsS -H "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file /tmp/ok \
-        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/ci-aprovado/$CI_COMMIT_SHA/ok"
-      echo
-      echo "[INFO] CI aprovado registrado para $CI_COMMIT_SHA"
+      Registrar() {
+        curl -fsS -H "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file /tmp/ok "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/$1/ok"
+        echo
+        echo "[INFO] CI aprovado registrado: $1"
+      }
+      if [ "$PIPELINE_PROCESS" = "mr" ]; then
+        # no MR o gate só avisa: com achado que bloquearia a main, não registra e a main roda tudo
+        if [ -f security-report/aprovado ] && [ -n "${PIPELINE_TREE:-}" ]; then
+          Registrar "ci-aprovado-arvore/$PIPELINE_TREE"
+        else
+          echo "[INFO] Gate com achado: conteúdo não registrado, a main roda o CI completo"
+        fi
+      else
+        Registrar "ci-aprovado/$CI_COMMIT_SHA"
+      fi
   rules:
     - if: '$SKIP_SECURITY == "true"'
       when: never
-    - if: '$PIPELINE_PROCESS == "main"'
+    - if: '$PIPELINE_PROCESS =~ /^(mr|main|main-aprovado)$/'

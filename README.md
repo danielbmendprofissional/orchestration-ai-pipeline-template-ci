@@ -9,7 +9,7 @@ Este README é o estado atual do template (não histórico). Ao mudar algo, atua
 ```
 ci-template (pai)                          ci-execucao (filho) — os jobs dependem do PIPELINE_PROCESS
   controlar-pipeline  ─┐                     mr/main  build ─ test ─ scans de código ─ gate
-  definir-kind        ─┼─► disparar ──►      fluxo    build ─ image(BuildKit, :SHA) ─ trivy ─ gate ─ deploy (git + Argo) ─ smoke ─ ZAP ativo (opcional)
+                       ├─► disparar ──►      fluxo    build ─ image(BuildKit, :SHA) ─ trivy ─ gate ─ deploy (git + Argo) ─ smoke ─ ZAP ativo (opcional)
                                              promocao deploy (digest do qa → production) ─ smoke
                                              rollback deploy (digest anterior) ─ smoke
                                              flag     deploy (só os flags) ─ smoke
@@ -22,7 +22,7 @@ ci-template (pai)                          ci-execucao (filho) — os jobs depen
 ## Princípios
 
 - **Trunk-based**: só `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch**; não há `dev`, `qa`, `hml` nem tag `rcN`. Regras em [docs/pipeline-trunk-based.md](docs/pipeline-trunk-based.md).
-- **Artefato único**: a imagem oficial nasce **uma vez**, no processo `fluxo` (tag = SHA do commit), e é identificada **pelo digest**. O merge na `main` só roda CI (build, testes e scans, sem imagem).
+- **Artefato único**: a imagem oficial nasce **uma vez**, no processo `fluxo` (tag = SHA do commit), e é identificada **pelo digest**. O merge na `main` só roda CI (build, testes e scans, sem imagem), e nem isso quando o conteúdo já foi aprovado na branch.
 - **A Esteira decide publicar**: o processo que gera Artefato ou mexe em ambiente só roda disparado pelo bot (trigger) e pergunta à Esteira antes (`esteira-abrir`, [contrato v2](docs/contrato-pipeline-v2.md)); sem Entrega aberta, nada é publicado (fail-closed).
 - **Quem aplica no cluster é o Argo CD**: o CI só escreve no Git (o digest, no overlay do repo de deploy) e espera o Argo. Nenhum job fala com a API do Kubernetes.
 - **Sem privilégio no CI**: nenhum job usa `privileged` nem Docker-in-Docker. Os jobs rodam como UID 1000, sem `apk add` (as ferramentas vêm na imagem do job). Só o build da imagem roda num runner próprio, com a exceção de segurança que o BuildKit rootless exige.
@@ -256,6 +256,8 @@ Erro de script, teste ou gate **não** repete. O `default` não passa para pipel
 
 ### Publicar só com a `main` verde
 
+O CI da `mr`, com o gate limpo, grava `ci-aprovado-arvore/<árvore do Git>`. No merge, se o conteúdo da `main` for exatamente esse (a `main` não andou desde que a branch saiu), a `main` não repete build, testes e scans: roda só o `registrar-ci-aprovado`. Se o conteúdo for outro, ou o gate do MR tiver avisado algo, a `main` roda o CI completo. A aprovação passa a vir da pipeline da branch; o scan da imagem no `fluxo` continua.
+
 Na `main`, o último job (`registrar-ci-aprovado`) grava o pacote genérico `ci-aprovado/<sha>` no registry de pacotes do projeto. O `fluxo` procura o pacote do SHA e reprova se não existir ([pacotes com job token](https://docs.gitlab.com/user/packages/generic_packages/)). Não há configuração por projeto. Protege o processo, não um desenvolvedor mal-intencionado, que consegue gravar o pacote. Com `SKIP_SECURITY=true` a marca não é gravada.
 
 Scan local, fora da esteira (mesmas ferramentas e versões, via Docker), a partir da raiz deste repo:
@@ -322,7 +324,7 @@ Nada fora do Argo CD mexe no cluster: o CI só escreve no Git.
 
 ```
 ci-template.yml / ci-execucao.yml   pai e filho
-common/        controlar-pipeline (decide o processo, autoriza com a Esteira + definir-kind), rules, nginx (padrão do front em seções)
+common/        controlar-pipeline (decide o processo, autoriza com a Esteira e valida a tecnologia), rules, nginx (padrão do front em seções)
 review/        gate de code review em feature/* e hotfix/* e fechamento da fatia no merge na main (opt-in)
 build/ test/   .NET e Angular
 image/         build da imagem com BuildKit rootless (modos `fluxo` e `preview`)

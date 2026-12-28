@@ -225,14 +225,18 @@ erros += cenario("ci-execucao.yml", "filho · preview", {**BASE, "PIPELINE_PROCE
                  ["build-angular", "build-image", "preview"], ["deploy", "gerar-deploy", "security-gate"])
 erros += cenario("ci-execucao.yml", "filho · preview-destroy", {**BASE, "PIPELINE_PROCESS": "preview-destroy"},
                  ["preview-destroy"], ["build-image", "deploy"])
+erros += cenario("ci-execucao.yml", "filho · main com conteúdo já aprovado", {**COMUM, "PIPELINE_PROCESS": "main-aprovado"},
+                 ["registrar-ci-aprovado"], ["build-dotnet", "test-dotnet", "security-gate", "build-image", "deploy"])
+erros += cenario("ci-execucao.yml", "filho · mr registra o conteúdo", {**COMUM, "PIPELINE_PROCESS": "mr"},
+                 ["security-gate", "registrar-ci-aprovado"], ["deploy"])
 # pipeline pai (ci-template.yml)
 PAI = {"CI_DEFAULT_BRANCH": "main", "ESTEIRA_FALLBACK": "true"}
 erros += cenario("ci-template.yml", "pai · push na main", {**PAI, "CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "main"},
-                 ["controlar-pipeline", "definir-kind", "disparar-execucao"])
+                 ["controlar-pipeline", "disparar-execucao"])
 erros += cenario("ci-template.yml", "pai · push em feature/x", {**PAI, "CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "feature/x"},
-                 ["controlar-pipeline", "definir-kind", "disparar-execucao"])
+                 ["controlar-pipeline", "disparar-execucao"])
 erros += cenario("ci-template.yml", "pai · web (Run pipeline) com fallback", {**PAI, "CI_PIPELINE_SOURCE": "web", "CI_COMMIT_BRANCH": "main"},
-                 ["controlar-pipeline", "definir-kind", "disparar-execucao"])
+                 ["controlar-pipeline", "disparar-execucao"])
 erros += cenario("ci-template.yml", "pai · web sem fallback", {**PAI, "ESTEIRA_FALLBACK": "false", "CI_PIPELINE_SOURCE": "web", "CI_COMMIT_BRANCH": "main"},
                  [], ["controlar-pipeline", "disparar-execucao"])
 print("\n" + ("FALHOU" if erros else "OK: todos os cenários criam um pipeline coerente"))
