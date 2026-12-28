@@ -47,7 +47,8 @@
         [ "$ZAP_MODE" = "active" ] || set -- "$@" -S
         zap-api-scan.py "$@" || true
       elif [ "$ZAP_MODE" = "active" ]; then
-        zap-full-scan.py -t "$APP_URL" -J zap.json -I || true
+        # -j: Ajax spider, que usa um navegador; o spider tradicional quase não navega numa SPA
+        zap-full-scan.py -t "$APP_URL" -J zap.json -I -j || true
       else
         zap-baseline.py -t "$APP_URL" -J zap.json -I || true
       fi
