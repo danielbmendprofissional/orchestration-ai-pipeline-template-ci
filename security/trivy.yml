@@ -51,6 +51,12 @@
   script:
     - |
       set -eu
+      # promoção: não há build; a imagem do Artefato está no registry com a tag do SHA
+      if [ -z "${IMAGE_REFS:-}" ] && [ "$PIPELINE_PROCESS" = "promocao" ]; then
+        for n in $(echo "${NOMES_DAS_IMAGENS:-}" | tr ',' ' '); do
+          IMAGE_REFS="${IMAGE_REFS:+$IMAGE_REFS,}$n=$CI_REGISTRY_IMAGE/$n:$PIPELINE_TAG"
+        done
+      fi
       if [ -z "${IMAGE_REFS:-}" ]; then
         echo "[ERRO] IMAGE_REFS ausente — o dotenv do job de imagem não chegou"
         exit 1

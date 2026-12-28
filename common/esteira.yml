@@ -1,0 +1,107 @@
+# ============================================================
+# =        TEMPLATE ESTEIRA - GATE E RESULTADO
+# ============================================================
+# Só nas Aplicações gerenciadas (há ENTREGA_ID e FLUXO_ID, informados pelo bot): a Política de segurança
+# da Esteira decide se publica (esteira-gate, antes do deploy) e recebe o que aconteceu depois
+# (resultado). Contrato: docs/contrato-gate-e-resultado.md no workspace da Esteira. Fail-closed:
+# qualquer resposta diferente de 200 reprova o job. Repositórios em ESTEIRA_FALLBACK não passam aqui.
+#
+# Conversão testada por tools/tests/esteira/run.sh (trecho entre os marcadores).
+
+.esteira-lib:
+  script:
+    - |
+      # >>> conversao
+      # consolidated.json do scanner -> Análises do contrato, uma por ferramenta. Severidade que o
+      # scanner não informa (ex.: Checkov sem API key) vai como info, que não conta para a Política.
+      AnalisesDoRelatorio() { # arquivo
+        jq -c '
+          def severidade: (. // "" | ascii_upcase) as $s
+            | if $s == "CRITICAL" then "critical"
+              elif $s == "HIGH" or $s == "ERROR" then "high"
+              elif $s == "MEDIUM" or $s == "WARNING" then "medium"
+              elif $s == "LOW" or $s == "INFO" then "low"
+              else "info" end;
+          def ordem: {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}[.severidade];
+          def cortar($n): if . == null then null else .[0:$n] end;
+          def limpar: with_entries(select(.value != null));
+          [ .toolOutcomes[] as $o
+            | [ .findings[] | select(.tool == $o.tool)
+                | { severidade: (.severity | severidade),
+                    titulo: ((.title // .ruleId // "achado") | if . == "" then "achado" else . end | cortar(300)),
+                    regra_id: (.ruleId | cortar(200)),
+                    arquivo: (.filePath | cortar(500)),
+                    linha: (if (.line // 0) >= 1 then .line else null end),
+                    descricao: (.description | cortar(500)) }
+                | limpar ] as $achados
+            | { fonte: ($o.tool | ascii_downcase | gsub("[^a-z0-9-]"; "-") | .[0:64]),
+                tipo: "ferramenta", escopo: "artefato",
+                veredito: (if ($o.success | not) then "erro" elif ($achados | length) > 0 then "reprovado" else "aprovado" end),
+                achados: ($achados | sort_by(ordem) | .[0:2000]) } ]
+        ' "$1"
+      }
+      # <<< conversao
+
+      EnviarParaEsteira() { # rota(gate|resultado) arquivo-com-a-lista-de-analises
+        [ -n "${ESTEIRA_URL:-}" ] || { echo "[ERRO] ESTEIRA_URL não definida (fail-closed)"; return 1; }
+        [ -n "${ESTEIRA_ID_TOKEN:-}" ] || { echo "[ERRO] id_token do GitLab ausente"; return 1; }
+        jq -n --arg process "$PIPELINE_PROCESS" --arg env "$PIPELINE_ENV" --arg entrega "$ENTREGA_ID" \
+          --arg fluxo "$FLUXO_ID" --arg sha "$PIPELINE_TAG" --arg projeto "$CI_PROJECT_PATH" \
+          --arg pipeline "$CI_PIPELINE_ID" --slurpfile analises "$2" \
+          '{process:$process, env:$env, entrega_id:$entrega, fluxo_id:$fluxo, sha:$sha, projeto:$projeto,
+            pipeline_id:$pipeline, analises:$analises[0]}' > /tmp/esteira-corpo.json
+        ROTA="$1"
+        set --
+        [ -z "${INGRESS_CONNECT_TO:-}" ] || set -- "$@" --connect-to "::$INGRESS_CONNECT_TO"
+        if [ -n "${INGRESS_CA_CERT:-}" ]; then
+          printf '%s' "$INGRESS_CA_CERT" | base64 -d > /tmp/ingress-ca.crt
+          set -- "$@" --cacert /tmp/ingress-ca.crt
+        fi
+        HTTP=$(curl "$@" -s -o /tmp/esteira-resposta.json -w '%{http_code}' --max-time 60 \
+          "${ESTEIRA_URL%/}/api/pipeline/v2/$ROTA" -H "Authorization: Bearer $ESTEIRA_ID_TOKEN" \
+          -H 'Content-Type: application/json' --data-binary @/tmp/esteira-corpo.json || echo 000)
+        if [ "$HTTP" != "200" ]; then
+          echo "[ERRO] A Esteira respondeu HTTP $HTTP em /$ROTA:"
+          jq -r '.errors[]? | "  \(.code): \(.message)"' /tmp/esteira-resposta.json 2>/dev/null || true
+          return 1
+        fi
+        jq -r '"[INFO] Esteira: \(.decisao) (crítica \(.contagem.critica), alta \(.contagem.alta), média \(.contagem.media), baixa \(.contagem.baixa))"' /tmp/esteira-resposta.json
+      }
+
+.esteira-job:
+  image:
+    name: alpine/k8s:1.37.1
+    entrypoint: [""]
+  tags:
+    - $RUNNER_TAG
+  id_tokens:
+    ESTEIRA_ID_TOKEN:
+      aud: $ESTEIRA_AUDIENCE
+  variables:
+    GIT_STRATEGY: none
+    HOME: /tmp
+
+# Antes do deploy: a Política da Aplicação naquele Ambiente libera ou bloqueia.
+.esteira-gate:
+  extends: .esteira-job
+  stage: gate
+  script:
+    - !reference [.esteira-lib, script]
+    - |
+      set -eu
+      [ -f security-report/consolidated.json ] || { echo "[ERRO] sem relatório de segurança: nada é publicado (fail-closed)"; exit 1; }
+      AnalisesDoRelatorio security-report/consolidated.json > /tmp/analises.json
+      EnviarParaEsteira gate /tmp/analises.json
+
+# Depois do DAST: os achados contra a aplicação no ar (só registra; barra a próxima promoção).
+.esteira-resultado-dast:
+  extends: .esteira-job
+  stage: verify
+  script:
+    - !reference [.esteira-lib, script]
+    - |
+      set -eu
+      [ -f security-report/consolidated.json ] || { echo "[ERRO] sem relatório do DAST"; exit 1; }
+      AnalisesDoRelatorio security-report/consolidated.json \
+        | jq -c --arg destino "$DESTINO" 'map(. + {escopo: "deploy", destino: $destino})' > /tmp/analises.json
+      EnviarParaEsteira resultado /tmp/analises.json

@@ -379,6 +379,8 @@
       DefineVariavel BUILD_DOTNET "$BUILD_DOTNET"
       DefineVariavel BUILD_ANGULAR "$BUILD_ANGULAR"
       DefineVariavel DEPLOY_KIND kubernetes
+      [ "$BUILD_DOTNET" = "true" ] && [ -n "${EF_PROJECT:-}" ] && IMAGE_NAMES="$IMAGE_NAMES migrator"
+      DefineVariavel NOMES_DAS_IMAGENS "$(echo $IMAGE_NAMES | tr ' ' ',')"
 
       echo "======================================"
       echo "= VARIÁVEIS GERADAS"

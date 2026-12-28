@@ -249,6 +249,8 @@ Erro de script, teste ou gate **não** repete. O `default` não passa para pipel
 
 **Gate** (`security-gate`, imagem `tools/security-scanner`, comando `aggregate`): achado em `SECURITY_FAIL_ON` **só avisa na `mr`** (job laranja), **bloqueia na `main` e no `fluxo`** (salvo Exceção aprovada na Esteira; o Atalho não pula o gate). Relatório consolidado JSON + PDF como artifact. O DAST roda depois do deploy: não impede aquele deploy, deixa a pipeline vermelha antes da próxima promoção; **em produção só alerta** (job laranja).
 
+**Aplicação gerenciada pela Esteira** (há Entrega): no `fluxo` e na `promocao` o `security-gate` só consolida, e quem decide é o `esteira-gate`, pela Política de segurança da Aplicação no Ambiente. Depois do deploy, o smoke (e o DAST) vai para a Esteira pelo `resultado`. Falso positivo vira Exceção na Esteira; `SECURITY_FAIL_ON` e `.security-ignore` valem só no CI (`mr`, `main`) e no fallback. A promoção escaneia a imagem de novo. Falha de rede ou resposta diferente de 200 reprova o job.
+
 - **Falso positivo**: `.security-ignore` na raiz do projeto ([exemplo](examples/.security-ignore)) — `ruleId` ou `ferramenta:ruleId`, sempre com motivo. Continua no relatório, não conta pro bloqueio. No Opengrep o ruleId vem com o caminho (`opt.opengrep-rules.csharp.lang.security.sqli.csharp-sqli`) — copie do log do gate.
 - **Checkov sem API key não informa severidade**: os achados entram como `UNKNOWN` e não bloqueiam — são informativos.
 - **Severidade normalizada**: `ERROR` do Opengrep conta como HIGH; segredo do BetterLeaks é sempre HIGH.
@@ -339,7 +341,6 @@ docs/          pipeline trunk-based, contrato v2 com a Esteira e o pipeline do p
 ## Pendências
 
 1. **Servidor do contrato v2** na `esteira-api`: o template já implementa o cliente (`esteira-abrir`), falta o endpoint (specs `E*` da Esteira). Enquanto isso, os repositórios da própria Esteira usam `ESTEIRA_FALLBACK=true`.
-2. **report-api / `esteira-gate` / `esteira-resultado`**: o gate já gera `consolidated.json`; falta o envio das Análises à Esteira (ADR-0008).
 3. **Primeiro teste ponta a ponta no GitLab real**: o build (BuildKit no runner `k8s-build`), o digest, o commit no repo de deploy e a espera do Argo foram provados numa pipeline de teste do `esteira-api`. O encadeamento completo do template (trigger, ref `fluxo/<id>`, dotenv entre jobs, `id_token`, variáveis com escopo de ambiente, pipeline por Destino) ainda não rodou no gitlab.com com esta versão.
 4. **Scan autenticado do ZAP**: sem login, o scan de API só vê o que responde sem sessão (quase tudo dá 401).
 5. **Smoke e ZAP no `production`**: o `promocao` faz smoke; DAST passivo ficou fora.

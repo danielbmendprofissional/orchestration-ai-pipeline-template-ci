@@ -83,12 +83,14 @@
       when: on_success
     - when: never
 
-# Scan da imagem: só onde há imagem no registry (fluxo).
+# Scan da imagem: no fluxo e, nas Aplicações gerenciadas, de novo em cada promoção (CVE publicada depois do build).
 .rules-security-image:
   rules:
     - if: '$SKIP_SECURITY == "true"'
       when: never
     - if: '$PIPELINE_PROCESS == "fluxo"'
+      when: on_success
+    - if: '$ENTREGA_ID && $PIPELINE_PROCESS == "promocao"'
       when: on_success
     - when: never
 
@@ -98,6 +100,15 @@
     - if: '$SKIP_SECURITY == "true"'
       when: never
     - if: '$PIPELINE_PROCESS =~ /^(mr|main|fluxo)$/'
+      when: on_success
+    - if: '$ENTREGA_ID && $PIPELINE_PROCESS == "promocao"'
+      when: on_success
+    - when: never
+
+# Só com Entrega (bot da Esteira). Não respeita SKIP_SECURITY: sem relatório o gate da Esteira reprova.
+.rules-esteira-gate:
+  rules:
+    - if: '$ENTREGA_ID && $PIPELINE_PROCESS =~ /^(fluxo|promocao)$/'
       when: on_success
     - when: never
 

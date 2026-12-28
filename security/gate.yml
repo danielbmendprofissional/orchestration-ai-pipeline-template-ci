@@ -45,6 +45,11 @@
       if [ "$PIPELINE_PROCESS" = "mr" ]; then
         echo "[INFO] CI de MR — gate em modo aviso (não bloqueia)"
         set -- "$@" --warn-only
+      elif [ -n "${ENTREGA_ID:-}" ] && { [ "$PIPELINE_PROCESS" = "fluxo" ] || [ "$PIPELINE_PROCESS" = "promocao" ]; }; then
+        # Aplicação gerenciada: aqui só consolida. Quem bloqueia é o esteira-gate, com TODOS os achados
+        # (falso positivo vira Exceção na Esteira; o .security-ignore não vale).
+        set -- --input . --output security-report --export json,pdf --warn-only \
+          --fail-on "$SECURITY_FAIL_ON" --target "$CI_PROJECT_PATH@$PIPELINE_TAG ($PIPELINE_ENV)"
       fi
       security-scanner aggregate "$@"
       # só chega aqui com o gate limpo (reprovado sai antes): é o que o registrar-ci-aprovado confere no MR

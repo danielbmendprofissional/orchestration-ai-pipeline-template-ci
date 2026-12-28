@@ -49,6 +49,6 @@ A Esteira recusa (`4xx`) quando: não há Entrega aberta para o Projeto e o SHA;
 
 O bot também cria e apaga a tag `fluxo/<id>`, cria a tag de versão `X.Y.Z` (protegida) pelo job `rotulo`, comenta, fecha, reabre e mergeia a MR, e cancela pipelines superados no `qa`.
 
-## Fora deste documento (ainda a definir na Esteira)
+## Gate e resultado
 
-`esteira-gate` (a Política de segurança como autoridade do bloqueio) e `esteira-resultado` (envio das Análises) continuam como na ADR-0008: hoje o `security-gate` decide localmente e o relatório é só artifact.
+`esteira-gate` e `resultado` estão implementados em `common/esteira.yml`, pelo contrato `docs/contrato-gate-e-resultado.md` do workspace da Esteira. Uma diferença: severidade que o scanner não informa (Checkov sem API key) vai como `info`, que não conta para a Política.

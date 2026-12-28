@@ -25,13 +25,31 @@
     - $RUNNER_TAG
   timeout: 10 minutes
   interruptible: true
+  id_tokens:
+    ESTEIRA_ID_TOKEN:
+      aud: $ESTEIRA_AUDIENCE
   variables:
     GIT_STRATEGY: none
     HEALTH_PATH: /healthz
     SMOKE_ATTEMPTS: "10"
   script:
+    - !reference [.esteira-lib, script]
     - |
       set -eu
+      # Aplicação gerenciada: o resultado do deploy vai para a Esteira, passando ou falhando.
+      Relatar() {
+        CODIGO=$?
+        trap - EXIT
+        if [ -n "${ENTREGA_ID:-}" ] && { [ "$PIPELINE_PROCESS" = "fluxo" ] || [ "$PIPELINE_PROCESS" = "promocao" ]; }; then
+          VEREDITO=aprovado
+          [ "$CODIGO" -eq 0 ] || VEREDITO=reprovado
+          jq -n -c --arg v "$VEREDITO" --arg d "${DESTINO:-padrao}" \
+            '[{fonte:"smoke", tipo:"ferramenta", escopo:"deploy", destino:$d, veredito:$v, achados:[]}]' > /tmp/analises.json
+          EnviarParaEsteira resultado /tmp/analises.json || CODIGO=1
+        fi
+        exit "$CODIGO"
+      }
+      trap Relatar EXIT
       URLS="${SMOKE_EXTRA_URLS:-}"
       if [ -n "${APP_URL:-}" ]; then
         URLS="${APP_URL%/}$HEALTH_PATH $URLS"

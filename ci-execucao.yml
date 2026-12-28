@@ -20,6 +20,7 @@ include:
     file:
       - /common/rules.yml
       - /common/nginx.yml
+      - /common/esteira.yml
       - /build/dotnet.yml
       - /build/angular.yml
       - /test/dotnet.yml
@@ -52,6 +53,8 @@ default:
 variables:
   # Runner geral do cluster (jobs sem exceção de segurança) e runner só de build (BuildKit).
   RUNNER_TAG: $UP_RUNNER_TAG
+  # audiência do id_token da Esteira (a variável do pipeline, quando vem, vale mais)
+  ESTEIRA_AUDIENCE: "esteira"
   BUILD_RUNNER_TAG: $UP_BUILD_RUNNER_TAG
   # Versão do template que o pipeline de deploy por Destino (gerado em runtime) inclui.
   # Trocar junto com os `ref:` (README, "Publicar uma versão").
@@ -151,6 +154,7 @@ security-trivy-image:
   needs:
     - job: build-image
       artifacts: true
+      optional: true
   rules:
     - !reference [.rules-security-image, rules]
 
@@ -172,6 +176,15 @@ security-gate:
       optional: true
   rules:
     - !reference [.rules-security-gate, rules]
+
+# Aplicação gerenciada: quem decide publicar é a Política da Esteira, com os relatórios desta pipeline.
+esteira-gate:
+  extends: .esteira-gate
+  needs:
+    - job: security-gate
+      optional: true
+  rules:
+    - !reference [.rules-esteira-gate, rules]
 
 # ============================================================
 # = DEPLOY (GitOps)
@@ -199,6 +212,9 @@ deploy:
       artifacts: true
       optional: true
     - job: security-gate
+      artifacts: false
+      optional: true
+    - job: esteira-gate
       artifacts: false
       optional: true
   rules:

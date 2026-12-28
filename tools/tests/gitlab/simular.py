@@ -229,6 +229,15 @@ erros += cenario("ci-execucao.yml", "filho · main com conteúdo já aprovado", 
                  ["registrar-ci-aprovado"], ["build-dotnet", "test-dotnet", "security-gate", "build-image", "deploy"])
 erros += cenario("ci-execucao.yml", "filho · mr registra o conteúdo", {**COMUM, "PIPELINE_PROCESS": "mr"},
                  ["security-gate", "registrar-ci-aprovado"], ["deploy"])
+GERENCIADA = {**COMUM, "ENTREGA_ID": "e", "FLUXO_ID": "f", "BUILD_DOTNET": "false", "BUILD_ANGULAR": "true"}
+erros += cenario("ci-execucao.yml", "filho · fluxo gerenciado", {**GERENCIADA, "PIPELINE_PROCESS": "fluxo", "PIPELINE_ENV": "qa"},
+                 ["security-trivy-image", "security-gate", "esteira-gate", "deploy"], [])
+erros += cenario("ci-execucao.yml", "filho · promoção gerenciada", {**GERENCIADA, "PIPELINE_PROCESS": "promocao", "PIPELINE_ENV": "production"},
+                 ["security-trivy-image", "security-gate", "esteira-gate", "deploy"], ["build-image", "build-angular"])
+erros += cenario("ci-execucao.yml", "filho · promoção em fallback", {**COMUM, "PIPELINE_PROCESS": "promocao", "PIPELINE_ENV": "production"},
+                 ["deploy"], ["security-trivy-image", "esteira-gate"])
+erros += cenario("ci-execucao.yml", "filho · rollback gerenciado", {**GERENCIADA, "PIPELINE_PROCESS": "rollback", "PIPELINE_ENV": "production"},
+                 ["deploy"], ["security-trivy-image", "esteira-gate"])
 # pipeline pai (ci-template.yml)
 PAI = {"CI_DEFAULT_BRANCH": "main", "ESTEIRA_FALLBACK": "true"}
 erros += cenario("ci-template.yml", "pai · push na main", {**PAI, "CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "main"},
