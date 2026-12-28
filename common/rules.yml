@@ -2,7 +2,8 @@
 # =                       BASE RULES
 # ============================================================
 #
-#   PIPELINE_PROCESS : mr | main | fluxo | promocao | rollback    (controlar-pipeline)
+#   PIPELINE_PROCESS : mr | main | fluxo | promocao | rollback | flag | liberacao | rotulo
+#                      | preview | preview-destroy              (controlar-pipeline)
 #   PIPELINE_ENV     : qa | production (vazio em mr/main)
 #   BUILD_KIND       : dotnet | angular | dotnet+angular  (informativo)
 #   BUILD_DOTNET / BUILD_ANGULAR : true | false           (definir-kind — monorepo liga os dois)
@@ -14,9 +15,7 @@
 #   (build, testes e scans), sem imagem: nunca gera Artefato oficial.
 #
 #   promocao e rollback só rodam o deploy: a imagem já existe e já passou pelos scans.
-#
-#   Fora desta versão (ver README, "Fora desta versão"): liberacao, flag, rotulo, preview,
-#   preview-destroy e limpeza. O controlar-pipeline reprova esses processos.
+#   flag e liberacao usam o mesmo job de deploy: gravam os flags no repo de deploy.
 
 # Em que pipelines o controle roda (o workflow já filtra o resto).
 .rules-controlar-pipeline:
@@ -45,7 +44,7 @@
 
 .rules-build-angular:
   rules:
-    - if: '$BUILD_ANGULAR == "true" && $PIPELINE_PROCESS =~ /^(mr|main|fluxo)$/'
+    - if: '$BUILD_ANGULAR == "true" && $PIPELINE_PROCESS =~ /^(mr|main|fluxo|preview)$/'
       when: on_success
     - when: never
 
@@ -64,9 +63,12 @@
 
 # ---------------- imagem
 #   fluxo → builda e publica :<SHA> (Artefato oficial), no runner de build
+#   preview → só o front, com a tag descartável preview-<fatia>-<sha7>
 .rules-image:
   rules:
     - if: '$PIPELINE_PROCESS == "fluxo"'
+      when: on_success
+    - if: '$BUILD_ANGULAR == "true" && $PIPELINE_PROCESS == "preview"'
       when: on_success
     - when: never
 
@@ -106,7 +108,27 @@
   rules:
     - if: '$SKIP_DEPLOY == "true"'
       when: never
-    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_PROCESS =~ /^(fluxo|promocao|rollback)$/'
+    - if: '$DEPLOY_KIND == "kubernetes" && $PIPELINE_PROCESS =~ /^(fluxo|promocao|rollback|flag|liberacao)$/'
+      when: on_success
+    - when: never
+
+# ---------------- rótulo e preview
+
+.rules-rotulo:
+  rules:
+    - if: '$PIPELINE_PROCESS == "rotulo"'
+      when: on_success
+    - when: never
+
+.rules-preview:
+  rules:
+    - if: '$PIPELINE_PROCESS == "preview" && $BUILD_ANGULAR == "true"'
+      when: on_success
+    - when: never
+
+.rules-preview-destroy:
+  rules:
+    - if: '$PIPELINE_PROCESS == "preview-destroy"'
       when: on_success
     - when: never
 

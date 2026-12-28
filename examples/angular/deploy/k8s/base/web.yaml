@@ -79,10 +79,10 @@ spec:
             - configMapRef:
                 name: web-config
 
-            # Estado dos feature flags do Ambiente (<projeto>-features), escrito só pela Esteira.
+            # Estado dos feature flags do Ambiente (<app>-features): o deploy gera pelo features.env do overlay.
             # optional: sem o ConfigMap, a imagem sobe com APP_FEATURES_JSON={} = tudo desligado.
             - configMapRef:
-                name: esteira-features
+                name: web-features
                 optional: true
 
       # Aqui validam a vida desse pod

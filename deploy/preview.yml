@@ -1,30 +1,22 @@
 # ============================================================
-# =  NÃO INCLUÍDO NA v1.0.0 (fora desta versão do template)
-# ============================================================
-# Este arquivo usa kubectl direto no cluster, e nada fora do Argo CD mexe no cluster.
-# O ci-execucao.yml não o inclui mais. Fica aqui como referência para quando houver um caminho por GitOps.
-# Ver README, "Fora desta versão".
-
-# ============================================================
 # =               TEMPLATE PREVIEW ESTÁTICO (FRONT)
 # ============================================================
-# Review leve (ADR-0022, ADR-0025): o botão "Abrir review" da Esteira dispara o processo
-# `preview` sobre a branch feature/* da Fatia. O front é compilado em modo preview (sessão
-# falsa e dados falsos tipados pelo contrato do OpenAPI) e servido por um nginx mínimo no
-# cluster `esteira-nao-prod`, namespace `preview`: sem API, sem banco.
+# Ambiente temporário de uma branch, só o front, sem API nem banco, por GitOps: o job escreve a pasta
+# previews/<domínio>/<app>/<fatia> no repo de deploy e um ApplicationSet (gerador Git) cria a aplicação
+# preview-<domínio>-<app>-<fatia> no namespace app-preview. Apagar a pasta apaga tudo.
+# A pasta reaproveita a `base` da app; o Ingress é o do overlay qa com outro host.
 #
-#   preview-deploy    Deployment + Service + Ingress por Fatia, nome preview-<fatia>
-#   preview-destroy   apaga o preview da Fatia (merge ou MR fechada pela reprovação)
-#                     e, no processo `limpeza` (schedule diário), os vencidos
-#   registry-limpeza  apaga do registry as tags descartáveis (preview-*) vencidas
+#   preview          build do front → imagem :preview-<fatia>-<sha7> → pasta no repo de deploy → Argo
+#   preview-destroy  apaga a pasta da Fatia
+#   limpeza          agendamento no repo de deploy (.preview-limpeza): apaga as pastas vencidas
+#   imagens          as tags preview-* saem pela política de limpeza do registry
 #
-#   PREVIEW_FATIA     código da Fatia em minúsculo (b2)
-#   PREVIEW_KUBE_CONTEXT, PREVIEW_NAMESPACE (default preview), PREVIEW_DOMAIN
-#                     contexto do agent para `esteira-nao-prod`, namespace e domínio base
-#                     (host: <fatia>.<PREVIEW_DOMAIN>)
-#   PREVIEW_TTL_DIAS  validade (default 7); PREVIEW_MAX (default 5): acima disso o deploy recusa
-#
-# O GitLab não destrói sozinho: a destruição é script nosso (este arquivo).
+#   PREVIEW_FATIA          código da Fatia em minúsculo (b2); o flag dela sobe ligado no preview
+#   PREVIEW_BUILD_COMMAND  script do package.json para o build do preview (default build:preview)
+#   PREVIEW_DOMAIN         domínio base (default preview.localhost): <domínio>-<app>-<fatia>.<PREVIEW_DOMAIN>
+#   PREVIEW_MAX            previews ao mesmo tempo, somando todas as apps (default 5; a plataforma
+#                          também limita com ResourceQuota)
+#   PREVIEW_TTL_DIAS       validade (default 7)
 .preview-deploy:
   stage: deploy
   image:
@@ -33,86 +25,123 @@
   tags:
     - $RUNNER_TAG
   timeout: 15 minutes
-  resource_group: preview-$PREVIEW_FATIA
+  # um por vez: a contagem do limite e o push não competem
+  resource_group: preview
+  environment:
+    name: preview/$PREVIEW_FATIA
+    url: $PREVIEW_URL
+  id_tokens:
+    ARGOCD_ID_TOKEN:
+      aud: https://$ARGOCD_SERVER
   variables:
-    PREVIEW_NAMESPACE: preview
-    PREVIEW_TTL_DIAS: "7"
+    GIT_STRATEGY: none
+    HOME: /tmp
+    DEPLOY_REPO: orchestration-ai/ai-pipeline/deploy-apps
+    DEPLOY_BRANCH: main
+    ARGOCD_TIMEOUT: "300"
+    ARGOCD_INSECURE: "true"
+    ARGOCD_OIDC_CONNECTOR: gitlab-ci
+    PREVIEW_DOMAIN: preview.localhost
     PREVIEW_MAX: "5"
+    PREVIEW_TTL_DIAS: "7"
   script:
+    - !reference [.deploy-lib, script]
     - |
       set -eu
-      [ -n "${PREVIEW_KUBE_CONTEXT:-}" ] || { echo "[ERRO] PREVIEW_KUBE_CONTEXT não definido (contexto do agent do cluster esteira-nao-prod)"; exit 1; }
-      [ -n "${PREVIEW_DOMAIN:-}" ] || { echo "[ERRO] PREVIEW_DOMAIN não definido"; exit 1; }
-      [ -n "${IMAGE_REFS:-}" ] || { echo "[ERRO] IMAGE_REFS ausente — o dotenv do job de imagem não chegou"; exit 1; }
-      kubectl config use-context "$PREVIEW_KUBE_CONTEXT"
-      NS="$PREVIEW_NAMESPACE"
-      NAME="preview-$PREVIEW_FATIA"
-      IMAGE="${IMAGE_REFS#*=}"
-      HOST="$PREVIEW_FATIA.$PREVIEW_DOMAIN"
-      # aritmética em segundos: o date do busybox não entende "+7 days"
-      EXPIRA=$(date -u -d "@$(( $(date +%s) + PREVIEW_TTL_DIAS * 86400 ))" +%Y-%m-%dT%H:%M:%SZ)
 
-      # limite de previews simultâneos (a Fatia que já tem preview não conta: ela é atualizada)
-      ATUAIS=$(kubectl -n "$NS" get deployment -l esteira/tipo=preview -o name 2>/dev/null | grep -vx "deployment.apps/$NAME" | wc -l)
-      if [ "$ATUAIS" -ge "$PREVIEW_MAX" ]; then
-        echo "[ERRO] Já existem $ATUAIS previews (máximo $PREVIEW_MAX). Feche um (preview-destroy) antes de abrir outro"
-        exit 1
+      DOMINIO="${CI_PROJECT_NAMESPACE##*/}"
+      APP="${APP_NAME:-${CI_PROJECT_NAME#"$DOMINIO"-}}"
+      NOME="$DOMINIO-$APP-$PREVIEW_FATIA"
+      for v in ARGOCD_SERVER ARGOCD_ID_TOKEN IMAGE_REFS; do
+        [ -n "$(printenv "$v" || true)" ] || Erro "variável obrigatória ausente no preview: $v"
+      done
+      # no preview só o front é construído: uma imagem
+      IMAGEM="${IMAGE_REFS%%=*}"
+      REF="${IMAGE_REFS#*=}"
+      printf '%s' "$REF" | grep -Eq '^[^,]+@sha256:[a-f0-9]{64}$' || Erro "referência inesperada para o preview: $IMAGE_REFS"
+
+      Clonar
+      # >>> preview
+      BASE="apps/$DOMINIO/$APP"
+      [ -f "$BASE/base/kustomization.yaml" ] || Erro "$BASE/base não existe em $DEPLOY_REPO"
+      [ -f "$BASE/overlays/qa/kustomization.yaml" ] || Erro "o preview copia o Ingress do qa: $BASE/overlays/qa não existe"
+      DIR="previews/$DOMINIO/$APP/$PREVIEW_FATIA"
+
+      ATIVOS=0
+      for f in previews/*/*/*/expira-em; do
+        if [ -f "$f" ] && [ "$f" != "$DIR/expira-em" ]; then ATIVOS=$((ATIVOS + 1)); fi
+      done
+      [ "$ATIVOS" -lt "$PREVIEW_MAX" ] || Erro "já existem $ATIVOS previews (máximo $PREVIEW_MAX): rode preview-destroy em um deles"
+
+      mkdir -p "$DIR"
+      export HOST="$NOME.$PREVIEW_DOMAIN"
+      export TLS="$NOME-tls"
+      kustomize build "$BASE/overlays/qa" \
+        | yq ea '[select(.kind == "Ingress")] | .[0] | del(.metadata.namespace)
+            | .spec.rules = [.spec.rules[0]] | .spec.rules[0].host = strenv(HOST)
+            | .spec.tls = [{"hosts": [strenv(HOST)], "secretName": strenv(TLS)}]' > "$DIR/ingress.yaml"
+      grep -q '^kind: Ingress' "$DIR/ingress.yaml" || Erro "o overlay qa não tem Ingress"
+
+      # B2 a partir de b2: é o código que o front conhece
+      CODIGO=$(printf '%s' "$PREVIEW_FATIA" | awk '{ match($0, /^[a-z]+/); print toupper(substr($0, 1, RLENGTH)) substr($0, RLENGTH + 1) }')
+
+      cat > "$DIR/kustomization.yaml" <<YAML
+      # Gerado pelo preview (template-ci, deploy/preview.yml). Não editar.
+      apiVersion: kustomize.config.k8s.io/v1beta1
+      kind: Kustomization
+      resources:
+        - ../../../../$BASE/base
+        - ingress.yaml
+      namePrefix: $DOMINIO-
+      nameSuffix: -$PREVIEW_FATIA
+      labels:
+        - pairs:
+            preview: $NOME
+          includeSelectors: true
+      replicas:
+        - name: $APP
+          count: 1
+      configMapGenerator:
+        - name: $APP-config
+          literals:
+            - APP_RUNTIME_CONFIG={"ambiente":"Preview"}
+        - name: $APP-features
+          literals:
+            - APP_FEATURES_JSON={"$CODIGO":true}
+      images:
+        - name: $IMAGEM
+          newName: ${REF%@*}
+          digest: ${REF#*@}
+      YAML
+      echo $(($(date +%s) + PREVIEW_TTL_DIAS * 86400)) > "$DIR/expira-em"
+      kustomize build "$DIR" >/dev/null || Erro "o preview gerado não monta (kustomize build $DIR)"
+      # <<< preview
+
+      git add -A "$DIR"
+      if git diff --cached --quiet; then
+        echo "[INFO] preview já está assim — nada a commitar"
+      else
+        Publicar "preview $DOMINIO/$APP/$PREVIEW_FATIA (pipeline $CI_PIPELINE_ID)"
       fi
 
-      kubectl -n "$NS" apply -f - <<YAML
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: $NAME
-        labels: {esteira/tipo: preview, esteira/fatia: "$PREVIEW_FATIA", esteira/expira-em: "$(echo "$EXPIRA" | tr ':' '-')"}
-      spec:
-        replicas: 1
-        selector: {matchLabels: {app.kubernetes.io/name: $NAME}}
-        template:
-          metadata:
-            labels: {app.kubernetes.io/name: $NAME, esteira/tipo: preview, esteira/fatia: "$PREVIEW_FATIA"}
-          spec:
-            automountServiceAccountToken: false
-            imagePullSecrets: [{name: gitlab-registry}]
-            securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
-            containers:
-              - name: web
-                image: $IMAGE
-                ports: [{containerPort: 8080}]
-                readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5}
-                resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
-                securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: false, capabilities: {drop: ["ALL"]}}
-      ---
-      apiVersion: v1
-      kind: Service
-      metadata:
-        name: $NAME
-        labels: {esteira/tipo: preview, esteira/fatia: "$PREVIEW_FATIA"}
-      spec:
-        selector: {app.kubernetes.io/name: $NAME}
-        ports: [{port: 80, targetPort: 8080}]
-      ---
-      apiVersion: networking.k8s.io/v1
-      kind: Ingress
-      metadata:
-        name: $NAME
-        labels: {esteira/tipo: preview, esteira/fatia: "$PREVIEW_FATIA"}
-      spec:
-        rules:
-          - host: $HOST
-            http:
-              paths:
-                - {path: /, pathType: Prefix, backend: {service: {name: $NAME, port: {number: 80}}}}
-      YAML
+      EntrarNoArgo
+      ARGOCD_APP="preview-$NOME"
+      # a aplicação é criada pelo ApplicationSet, que lê o Git de tempos em tempos
+      i=0
+      until /tmp/argocd app get "$ARGOCD_APP" --refresh --server "$ARGOCD_SERVER" $ARGO_K >/dev/null 2>&1; do
+        i=$((i + 1))
+        [ "$i" -lt 36 ] || Erro "o Argo não criou $ARGOCD_APP em 3 minutos (ApplicationSet previews e RBAC do grupo)"
+        sleep 5
+      done
+      /tmp/argocd app wait "$ARGOCD_APP" --sync --health --operation --timeout "$ARGOCD_TIMEOUT" --server "$ARGOCD_SERVER" $ARGO_K \
+        || Erro "$ARGOCD_APP não ficou Synced e Healthy em ${ARGOCD_TIMEOUT}s. Veja a Application no Argo"
 
-      kubectl -n "$NS" rollout status "deployment/$NAME" --timeout=3m
-      echo "[INFO] Preview da Fatia $PREVIEW_FATIA no ar: http://$HOST (expira em $EXPIRA)"
-      echo "PREVIEW_URL=http://$HOST" > preview.env
+      echo "[INFO] Preview no ar: https://$HOST (expira em $PREVIEW_TTL_DIAS dias)"
+      echo "PREVIEW_URL=https://$HOST" > "$CI_PROJECT_DIR/preview.env"
   artifacts:
     reports:
       dotenv: preview.env
 
-# Destrói o preview de uma Fatia (processo `preview-destroy`) ou os vencidos (processo `limpeza`).
 .preview-destroy:
   stage: deploy
   image:
@@ -121,60 +150,55 @@
   tags:
     - $RUNNER_TAG
   timeout: 10 minutes
+  resource_group: preview
   variables:
-    PREVIEW_NAMESPACE: preview
     GIT_STRATEGY: none
+    HOME: /tmp
+    DEPLOY_REPO: orchestration-ai/ai-pipeline/deploy-apps
+    DEPLOY_BRANCH: main
   script:
+    - !reference [.deploy-lib, script]
     - |
       set -eu
-      [ -n "${PREVIEW_KUBE_CONTEXT:-}" ] || { echo "[ERRO] PREVIEW_KUBE_CONTEXT não definido"; exit 1; }
-      kubectl config use-context "$PREVIEW_KUBE_CONTEXT"
-      NS="$PREVIEW_NAMESPACE"
-
-      if [ "$PIPELINE_PROCESS" = "preview-destroy" ]; then
-        echo "[INFO] Destruindo o preview da Fatia $PREVIEW_FATIA"
-        kubectl -n "$NS" delete deployment,service,ingress -l "esteira/tipo=preview,esteira/fatia=$PREVIEW_FATIA" --ignore-not-found
-        # review com app real (só risco alto): o namespace review-<fatia> também some
-        kubectl delete namespace "review-$PREVIEW_FATIA" --ignore-not-found --wait=false || true
-        exit 0
+      DOMINIO="${CI_PROJECT_NAMESPACE##*/}"
+      APP="${APP_NAME:-${CI_PROJECT_NAME#"$DOMINIO"-}}"
+      DIR="previews/$DOMINIO/$APP/$PREVIEW_FATIA"
+      Clonar
+      if [ -d "$DIR" ]; then
+        git rm -r -q "$DIR"
+        Publicar "preview-destroy $DOMINIO/$APP/$PREVIEW_FATIA (pipeline $CI_PIPELINE_ID)"
+      else
+        echo "[INFO] $DIR não existe: nada a apagar"
       fi
 
-      # limpeza: apaga o que passou do prazo (esteira/expira-em, com ':' trocado por '-')
-      AGORA=$(date -u +%Y-%m-%dT%H-%M-%SZ)
-      for dep in $(kubectl -n "$NS" get deployment -l esteira/tipo=preview -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.labels.esteira/expira-em}{"\n"}{end}'); do
-        nome="${dep%%=*}"; expira="${dep#*=}"
-        if [ -n "$expira" ] && [ "$expira" \< "$AGORA" ]; then
-          fatia="${nome#preview-}"
-          echo "[INFO] Preview vencido: $nome (expirou em $expira)"
-          kubectl -n "$NS" delete deployment,service,ingress -l "esteira/tipo=preview,esteira/fatia=$fatia" --ignore-not-found
-        fi
-      done
-
-# Tags descartáveis do registry (preview-<fatia>-<sha7>) com mais de PREVIEW_TTL_DIAS dias.
-# O Artefato oficial (tag = SHA de 40 caracteres) e as versões X.Y.Z NUNCA são apagados aqui.
-# A retenção do Artefato oficial (últimas 5 versões por Projeto) é decidida pela Esteira.
-.registry-limpeza:
+# Agendamento no PRÓPRIO repo de deploy (um só para todas as apps).
+.preview-limpeza:
   stage: deploy
-  image: alpine:3.22
+  image:
+    name: alpine/k8s:1.37.1
+    entrypoint: [""]
   tags:
     - $RUNNER_TAG
   timeout: 10 minutes
   variables:
     GIT_STRATEGY: none
-    PREVIEW_TTL_DIAS: "7"
+    HOME: /tmp
+    DEPLOY_REPO: $CI_PROJECT_PATH
+    DEPLOY_BRANCH: main
   script:
+    - !reference [.deploy-lib, script]
     - |
       set -eu
-      [ -n "${GITLAB_TOKEN:-}" ] || { echo "[ERRO] GITLAB_TOKEN (bot) não definido — sem ele não há como apagar tags do registry"; exit 1; }
-      # coreutils: o date do busybox não lê timestamp ISO com fração e fuso
-      apk add --no-cache curl jq coreutils >/dev/null
-      API="$CI_API_V4_URL/projects/$CI_PROJECT_ID"
-      LIMITE=$(( $(date +%s) - PREVIEW_TTL_DIAS * 86400 ))
-      for repo in $(curl -sS -H "PRIVATE-TOKEN: $GITLAB_TOKEN" "$API/registry/repositories" | jq -r '.[].id'); do
-        for tag in $(curl -sS -H "PRIVATE-TOKEN: $GITLAB_TOKEN" "$API/registry/repositories/$repo/tags?per_page=100" | jq -r '.[] | select(.name | test("^preview-")) | .name'); do
-          criado=$(curl -sS -H "PRIVATE-TOKEN: $GITLAB_TOKEN" "$API/registry/repositories/$repo/tags/$tag" | jq -r '.created_at')
-          [ -n "$criado" ] && [ "$(date -u -d "$criado" +%s)" -lt "$LIMITE" ] || continue
-          echo "[INFO] Apagando tag descartável $tag (criada em $criado)"
-          curl -sS -X DELETE -H "PRIVATE-TOKEN: $GITLAB_TOKEN" "$API/registry/repositories/$repo/tags/$tag" >/dev/null
-        done
+      Clonar
+      AGORA=$(date +%s)
+      for f in previews/*/*/*/expira-em; do
+        if [ -f "$f" ] && [ "$(cat "$f")" -le "$AGORA" ]; then
+          echo "[INFO] vencido: ${f%/expira-em}"
+          git rm -r -q "${f%/expira-em}"
+        fi
       done
+      if git diff --cached --quiet; then
+        echo "[INFO] nenhum preview vencido"
+      else
+        Publicar "limpeza de previews vencidos (pipeline $CI_PIPELINE_ID)"
+      fi

@@ -63,11 +63,11 @@ spec:
           ports:
             - containerPort: 8080
 
-          # Estado dos feature flags do Ambiente (<projeto>-features), escrito só pela Esteira.
+          # Estado dos feature flags do Ambiente (<app>-features): o deploy gera pelo features.env do overlay.
           # optional: sem o ConfigMap, a imagem sobe com APP_FEATURES_JSON={} = tudo desligado.
           envFrom:
             - configMapRef:
-                name: meu-projeto-features
+                name: api-features
                 optional: true
 
           # Aqui eu seto as env "secret" que são default em todos os meus ambientes,

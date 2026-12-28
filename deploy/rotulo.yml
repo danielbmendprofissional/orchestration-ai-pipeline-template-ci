@@ -1,0 +1,66 @@
+# ============================================================
+# =                  TEMPLATE RÓTULO (X.Y.Z)
+# ============================================================
+# Dá um número de versão a uma imagem que JÁ foi publicada, sem rebuild: a tag :X.Y.Z passa a apontar
+# para o mesmo digest da tag :<SHA>, e o commit ganha a tag git X.Y.Z (com a release do GitLab).
+# Não passa pelo Argo: nada muda no cluster.
+#
+#   PIPELINE_VERSION  X.Y.Z, sem "v". Uma versão nunca muda de imagem.
+#   ARTEFATO_SHA      o commit publicado (default: o do pipeline, no disparo manual)
+#
+# A tag git é criada com o job token, em nome de quem disparou: se X.Y.Z for tag protegida, essa pessoa
+# (ou o bot) precisa estar em "Allowed to create".
+.rotulo-imagem:
+  stage: deploy
+  image:
+    name: gcr.io/go-containerregistry/crane:debug@sha256:e78770b31258a3846f878036d9c1f63fbe4c871f9f56990bf77fd95c013e3c1b
+    entrypoint: [""]
+  tags:
+    - $RUNNER_TAG
+  timeout: 10 minutes
+  variables:
+    GIT_STRATEGY: none
+    HOME: /tmp
+    DOCKER_CONFIG: /tmp/.docker
+    ANGULAR_APP_NAME: web
+  script:
+    - |
+      set -eu
+      Erro() { echo "[ERRO] $*"; exit 1; }
+      printf '%s' "$CI_JOB_TOKEN" | crane auth login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+
+      IMAGENS=""
+      if [ "${BUILD_DOTNET:-false}" = "true" ]; then
+        for entry in $DOTNET_APPS; do IMAGENS="$IMAGENS ${entry%%=*}"; done
+        [ -z "${EF_PROJECT:-}" ] || IMAGENS="$IMAGENS migrator"
+      fi
+      [ "${BUILD_ANGULAR:-false}" != "true" ] || IMAGENS="$IMAGENS $ANGULAR_APP_NAME"
+
+      # primeiro confere todas, depois marca: não deixa a versão pela metade
+      for nome in $IMAGENS; do
+        repo="$CI_REGISTRY_IMAGE/$nome"
+        NOVO=$(crane digest "$repo:$PIPELINE_TAG") || Erro "$repo:$PIPELINE_TAG não existe: esse commit nunca foi publicado"
+        ATUAL=$(crane digest "$repo:$PIPELINE_VERSION" 2>/dev/null || true)
+        [ -z "$ATUAL" ] || [ "$ATUAL" = "$NOVO" ] || Erro "a versão $PIPELINE_VERSION já é de outra imagem em $repo"
+      done
+      for nome in $IMAGENS; do
+        crane tag "$CI_REGISTRY_IMAGE/$nome:$PIPELINE_TAG" "$PIPELINE_VERSION"
+        echo "[INFO] $nome:$PIPELINE_VERSION → $PIPELINE_TAG"
+      done
+
+.rotulo-versao:
+  stage: deploy
+  image:
+    name: registry.gitlab.com/gitlab-org/cli:v1.141.0@sha256:81ed73eacd1fd9d95a5d2e2b259f915beed16a5e8d9d7a5e13f63976ec696578
+    entrypoint: [""]
+  tags:
+    - $RUNNER_TAG
+  timeout: 10 minutes
+  variables:
+    HOME: /tmp
+  script:
+    - echo "[INFO] tag git e release $PIPELINE_VERSION no commit $PIPELINE_TAG"
+  release:
+    tag_name: $PIPELINE_VERSION
+    ref: $PIPELINE_TAG
+    description: "Artefato $PIPELINE_TAG"

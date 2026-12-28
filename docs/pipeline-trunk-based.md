@@ -1,6 +1,6 @@
 # Pipeline trunk-based: processos, ordem e regras
 
-> **v1.0.0:** neste template existem os processos `mr`, `main`, `fluxo`, `promocao` e `rollback` (os dois últimos sem build, só deploy e smoke; ver README, "Promoção e rollback"). Os demais (`liberacao`, `flag`, `rotulo`, `preview`, `preview-destroy`, `limpeza`) e o `hml` descrevem o desenho completo, mas estão **fora desta versão**.
+> **v1.0.0:** todos os processos abaixo existem, menos o `hml`, que descreve o desenho completo.
 
 Substitui `fluxo-de-tags.md` (modelo antigo `dev → qa → hml → main` com tags `vX.Y.Z-rcN`, que **não existe mais**).
 Decisões de origem: ADRs 0018 a 0025 da Esteira (`ai-pipeline/esteira/docs/adr/`).
@@ -16,7 +16,7 @@ Só existem `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch.** O Art
 | push em `feature/*`, `hotfix/*` | `mr` | ninguém: é CI |
 | push na `main` (merge feito pelo bot) | `main` | ninguém: é CI |
 | trigger do bot da Esteira | `fluxo`, `promocao`, `liberacao`, `flag`, `rollback`, `rotulo`, `preview`, `preview-destroy` | a Esteira, depois da aprovação humana registrada nela |
-| schedule diário | `limpeza` | o job de limpeza |
+| agendamento no repo de deploy | limpeza dos previews | o job de limpeza |
 | tela do GitLab (`web`/`api`) | só com `ESTEIRA_FALLBACK=true` (repositórios da própria Esteira), na `main`; publica o commit escolhido (`fluxo`), sem variável obrigatória | você, manual |
 
 **Disparo manual na tela do GitLab não publica** em nenhum outro repositório (fail-closed). Push de tag nunca dispara pipeline: a tag `fluxo/<id>` (ref temporária do Fluxo) e a tag de versão `X.Y.Z` (sem "v") são criadas pelo bot.
@@ -35,13 +35,13 @@ Só existem `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch.** O Art
 | `rotulo` | imagem | `:SHA` ganha `:X.Y.Z` (mesmo digest) e o bot cria a tag git `X.Y.Z` no commit |
 | `preview` | build do front em modo preview, imagem, deploy | nginx mínimo no namespace `preview` do cluster `esteira-nao-prod`, sem API nem banco |
 | `preview-destroy` | destroy | apaga o preview (e o `review-<fatia>` se existir) no merge ou MR fechada |
-| `limpeza` | destroy, registry-limpeza | apaga previews vencidos (7 dias) e tags descartáveis `preview-*` |
+| limpeza (repo de deploy) | limpeza-previews | apaga previews vencidos (7 dias); as tags `preview-*` saem pela política de limpeza do registry |
 
 ## Regras
 
 - **SHA do Fluxo.** A Esteira escolhe o último SHA da `main` com pipeline verde, cria a tag `fluxo/<id>` apontando para ele e dispara o pipeline nela. O controlador confere `CI_COMMIT_SHA == FLUXO_SHA`: se a `main` andou, o pipeline **nunca** usa outro código.
 - **Sem Entrega, sem Artefato.** Os processos do bot chamam o `esteira-abrir` (contrato v2, [contrato-pipeline-v2.md](contrato-pipeline-v2.md)); sem Entrega aberta para o Projeto e o SHA, ele recusa e o pipeline falha.
-- **Estado dos flags é do Ambiente**, não da imagem. A Esteira devolve o estado no `esteira-abrir`; o deploy grava o ConfigMap `<projeto>-features` (`Features__<Fatia>` para o .NET; `APP_FEATURES_JSON` para o `/features.json` do front). Aplicar mudança = **reiniciar o pod**. Flag ausente conta como desligado, no código.
+- **Estado dos flags é do Ambiente**, não da imagem. A Esteira devolve o estado no `esteira-abrir`; o deploy grava `features.env` no overlay e o kustomize gera o ConfigMap `<app>-features` (`Features__<Fatia>` para o .NET; `APP_FEATURES_JSON` para o `/features.json` do front). Mudou o valor, o nome muda e **os Pods são trocados**. Flag ausente conta como desligado, no código.
 - **Atalho** (`fluxo` com `PIPELINE_ENV=production`): exige `ATALHO_POR` e `ATALHO_MOTIVO`. Pula qa e hml, **não** pula o gate de segurança.
 - **Ocupação por Projeto** (decisão da Esteira): `qa` sem fila (Artefato novo supera o anterior; a Esteira cancela o pipeline antigo, e `smoke`/`ZAP` são `interruptible`); `hml` e produção um por vez. O `resource_group` `deploy-<ambiente>` impede dois deploys (ou um deploy e um flag) simultâneos no mesmo Ambiente.
 - **Banco só pra frente.** Migrations `expand` com a feature; o `contract` nunca no mesmo deploy da feature. Rollback não roda migrations nem desfaz o schema, e um `contract` invalida o rollback para versões anteriores a ele (a Esteira avisa ou bloqueia).

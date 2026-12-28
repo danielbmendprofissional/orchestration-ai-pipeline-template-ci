@@ -17,8 +17,12 @@
 #   promocao           bot ou New pipeline  a mesma imagem do qa vai para production, sem build
 #   rollback           bot ou New pipeline  volta a imagem anterior do ambiente, sem build
 #
-# Fora desta versão do template (reprovam aqui, com mensagem clara): liberacao, flag, rotulo, preview,
-# preview-destroy e limpeza. Usavam Docker/kubectl no runner; ver o README, "Fora desta versão".
+#   flag               bot ou New pipeline  grava os flags do ambiente no repo de deploy, sem build
+#   liberacao          bot ou New pipeline  liga os flags em production (smoke e DAST passivo)
+#   rotulo             bot ou New pipeline  dá a versão X.Y.Z a uma imagem já publicada, sem rebuild
+#   preview            bot ou New pipeline  build do front da branch e ambiente temporário
+#   preview-destroy    bot ou New pipeline  apaga o preview
+# (a `limpeza` de previews vencidos é um agendamento no repo de deploy, ver deploy/preview.yml)
 #
 # Nos processos do bot, ESTEIRA_URL é obrigatória: o `esteira-abrir` (contrato
 # /api/pipeline/v2, docs/contrato-pipeline-v2.md) recusa quando não há Entrega
@@ -63,8 +67,12 @@
       # Repositório da própria Esteira, disparado na tela: não há bot para informar o Fluxo,
       # então vale o que o GitLab já sabe (branch e commit escolhidos).
       if [ "$FALLBACK" = "true" ] && { [ "$SRC" = "web" ] || [ "$SRC" = "api" ]; }; then
-        [ "${CI_COMMIT_BRANCH:-}" = "${CI_DEFAULT_BRANCH:-main}" ] || Erro "disparo manual só publica a partir da ${CI_DEFAULT_BRANCH:-main}"
         export PIPELINE_PROCESS="${PIPELINE_PROCESS:-fluxo}"
+        # o preview é justamente de uma branch que ainda não entrou na main
+        case "$PIPELINE_PROCESS" in
+          preview|preview-destroy) ;;
+          *) [ "${CI_COMMIT_BRANCH:-}" = "${CI_DEFAULT_BRANCH:-main}" ] || Erro "disparo manual só publica a partir da ${CI_DEFAULT_BRANCH:-main}" ;;
+        esac
         export FLUXO_SHA="${FLUXO_SHA:-$CI_COMMIT_SHA}"
       fi
 
@@ -95,10 +103,8 @@
               ;;
           esac
           case "$PROCESS" in
-            fluxo|promocao|rollback) ;;
-            liberacao|flag|rotulo|preview|preview-destroy|limpeza)
-              Erro "o processo '$PROCESS' ainda não é suportado por esta versão do template (usava Docker/kubectl no runner)" ;;
-            *) Erro "PIPELINE_PROCESS '$PROCESS' inválido (fluxo, promocao ou rollback)" ;;
+            fluxo|promocao|rollback|flag|liberacao|rotulo|preview|preview-destroy) ;;
+            *) Erro "PIPELINE_PROCESS '$PROCESS' inválido (fluxo, promocao, rollback, flag, liberacao, rotulo, preview ou preview-destroy)" ;;
           esac
           ;;
         *)
@@ -151,6 +157,31 @@
           case "$ENV_NAME" in qa|production) ;; *) Erro "rollback só em qa ou production (recebido: $ENV_NAME)" ;; esac
           TAG="${ROLLBACK_SHA:-$CI_COMMIT_SHA}"
           ;;
+        flag)
+          ENV_NAME="${PIPELINE_ENV:-qa}"
+          case "$ENV_NAME" in qa|production) ;; *) Erro "flag só em qa ou production (recebido: $ENV_NAME)" ;; esac
+          TAG="$CI_COMMIT_SHA"
+          ;;
+        liberacao)
+          ENV_NAME="${PIPELINE_ENV:-production}"
+          [ "$ENV_NAME" = "production" ] || Erro "liberação é em production (recebido: $ENV_NAME)"
+          TAG="$CI_COMMIT_SHA"
+          ;;
+        rotulo)
+          Exige PIPELINE_VERSION
+          printf '%s' "$PIPELINE_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' \
+            || Erro "PIPELINE_VERSION inválida (esperado X.Y.Z, sem 'v'): $PIPELINE_VERSION"
+          [ "$FALLBACK" = "true" ] || Exige ARTEFATO_SHA
+          TAG="${ARTEFATO_SHA:-$CI_COMMIT_SHA}"
+          EhSha "$TAG" || Erro "ARTEFATO_SHA inválido (esperado: 40 hex)"
+          ;;
+        preview|preview-destroy)
+          Exige PREVIEW_FATIA
+          printf '%s' "$PREVIEW_FATIA" | grep -Eq '^[a-z]+[0-9]+[a-z]?$' \
+            || Erro "PREVIEW_FATIA inválida (código da Fatia em minúsculo, ex.: b2): $PREVIEW_FATIA"
+          # tag descartável: a política de limpeza do registry apaga o que começa com preview-
+          TAG="preview-$PREVIEW_FATIA-$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-7)"
+          ;;
       esac
 
       # ------------------------------------------------------------
@@ -161,7 +192,7 @@
       # (Esteira antiga, ESTEIRA_FALLBACK=true, processo sem abrir): o deploy usa as variáveis do GitLab.
       DESTINOS=null
       case "$PROCESS" in
-        fluxo|promocao|rollback)
+        fluxo|promocao|rollback|flag|liberacao|rotulo)
           if [ "$FALLBACK" = "true" ]; then
             echo "[INFO] ESTEIRA_FALLBACK=true — repositório fora do esquema da Esteira, sem esteira-abrir"
             FLAGS_ESTADO="${FEATURE_FLAGS:-}"
@@ -203,6 +234,17 @@
       ZAP_MODE=none
       case "$PROCESS:$ENV_NAME" in
         fluxo:qa) ZAP_MODE=active ;;
+        liberacao:*) ZAP_MODE=passive ;;
+      esac
+
+      # no `flag` e na `liberacao` o estado é completo: vazio = tudo desligado. Sem a Esteira, quem
+      # informa é FEATURE_FLAGS, e rodar sem ela apagaria os flags sem querer.
+      case "$PROCESS" in
+        flag|liberacao)
+          if [ "$FALLBACK" = "true" ] && [ "${FLAG_READ_ONLY:-false}" != "true" ]; then
+            [ -n "${FEATURE_FLAGS:-}" ] || Erro "informe FEATURE_FLAGS com o estado completo do ambiente (ex.: B2=true,B3=false)"
+          fi
+          ;;
       esac
 
       printf '%s\n' "$DESTINOS" > destinos.json

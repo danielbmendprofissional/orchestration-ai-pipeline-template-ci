@@ -8,7 +8,7 @@ Autenticação: `id_token` do GitLab (OIDC) do job, no cabeçalho `Authorization
 
 ## `POST {ESTEIRA_URL}/api/pipeline/v2/abrir`
 
-Chamado pelo `controlar-pipeline` nos processos do bot: `fluxo`, `promocao`, `liberacao`, `flag`, `rollback`, `rotulo`. Não é chamado em `mr`, `main`, `preview`, `preview-destroy` e `limpeza` (esses não geram Artefato nem mexem em ambiente com decisão de processo).
+Chamado pelo `controlar-pipeline` nos processos do bot: `fluxo`, `promocao`, `liberacao`, `flag`, `rollback`, `rotulo`. Não é chamado em `mr`, `main`, `preview` e `preview-destroy` (esses não geram Artefato nem mexem em ambiente com decisão de processo).
 
 Corpo (JSON):
 
@@ -28,7 +28,7 @@ Resposta `200` (JSON):
 
 | Campo | Significado |
 |---|---|
-| `feature_flags` | **estado completo do Ambiente**, `"B2=true,B3=false"` (código da Fatia → `Features:<código>`). O deploy o grava no ConfigMap `<projeto>-features` |
+| `feature_flags` | **estado completo do Ambiente**, `"B2=true,B3=false"` (código da Fatia → `Features:<código>`). O deploy o grava em `features.env` no overlay (ConfigMap `<app>-features`) |
 | `destinos` | **opcional, aditivo** (cliente sem ele continua igual). Lista dos Destinos do Projeto naquele Ambiente: `[{"nome":"local","ordem":1,"configuracao":{"K8S_NAMESPACE":"production","KUBE_CONTEXT":"grp/proj:local","APP_URL":"https://..."}}]`. Ausente = o deploy usa as variáveis do GitLab (um deploy só). `[]` = Ambiente sem Destino, deploy pulado. `nome`: minúsculas, números e hífen (até 30), único no Ambiente. `configuracao`: chave→texto/número/booleano, **sem segredo**, sem quebra de linha. O template só lê `K8S_NAMESPACE`, `KUBE_CONTEXT`, `APP_URL`, `SMOKE_EXTRA_URLS`, `HEALTH_PATH`, `K8S_OVERLAY_DIR`, `ROLLOUT_TIMEOUT`, `MIGRATION_TIMEOUT`, `MIGRATION_SECRET`, `MIGRATION_SECRET_KEY`; as outras chaves são ignoradas com aviso (`APP_TECHNOLOGY`, `DOTNET_APPS` etc. ficam no GitLab) |
 
 **Deploy por Destino.** Os Destinos viram um pipeline filho gerado em runtime (`deploy/destinos.yml`): um `deploy-<nome>` e um `smoke-<nome>` por Destino, **em sequência por `ordem`** (o deploy do Destino N espera o smoke do N-1; falhou, os seguintes não rodam). Cada Destino tem log, retry e status próprios e faz o próprio `rollout undo`. A pipeline mãe espera a filha (`strategy: depend`) e reflete o resultado. Environment do GitLab continua `<PIPELINE_ENV>`, com a URL de cada Destino. O DAST (ZAP) roda uma vez, contra o `APP_URL` do 1º Destino.
@@ -38,7 +38,7 @@ A Esteira recusa (`4xx`) quando: não há Entrega aberta para o Projeto e o SHA;
 
 | Variável | Quando |
 |---|---|
-| `PIPELINE_PROCESS` | sempre: `fluxo`, `promocao`, `liberacao`, `flag`, `rollback`, `rotulo`, `preview`, `preview-destroy`, `limpeza` |
+| `PIPELINE_PROCESS` | sempre: `fluxo`, `promocao`, `liberacao`, `flag`, `rollback`, `rotulo`, `preview`, `preview-destroy` |
 | `PIPELINE_ENV` | `qa`, `hml`, `production` |
 | `ENTREGA_ID`, `FLUXO_ID` | processos do bot (dispensadas no disparo manual com `ESTEIRA_FALLBACK=true`) |
 | `FLUXO_SHA` | `fluxo`: o SHA escolhido (último com pipeline verde); o `ref` é a tag `fluxo/<id>` criada para ele |

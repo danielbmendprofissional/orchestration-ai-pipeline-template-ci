@@ -8,6 +8,13 @@
 # Roda nos processos `fluxo` (qa, ou produção com Atalho), `promocao` (leva para o ambiente a mesma imagem
 # do qa, sem build) e `rollback` (volta a imagem anterior do ambiente). Nos dois últimos o digest sai do
 # histórico do repositório de deploy, que é o registro do que já rodou.
+# `flag` e `liberacao` não mexem em imagem: só gravam os flags.
+#
+# Flags: o estado completo do ambiente (FLAGS_ESTADO, "B2=true,B3=false") vira <overlay>/features.env,
+# lido pelo configMapGenerator "<app>-features". O kustomize põe o hash do conteúdo no nome do ConfigMap,
+# então mudar um flag troca os Pods, sem kubectl. Os Deployments da base referenciam "<app>-features"
+# (envFrom, optional). O rollback não mexe em flag: flag é do ambiente, não da imagem.
+# FLAG_READ_ONLY=true só publica o estado que está no Git (flags-real.json).
 # A aprovação humana é da Esteira, antes do disparo.
 #
 # Sequência:
@@ -17,8 +24,7 @@
 #   4. Argo: `app get --refresh` e `app wait --sync --health` (login com o id_token do job, sem token guardado)
 #   5. confere que a revisão sincronizada contém o commit que o job fez
 #
-# O que o job NÃO faz (ficou fora desta versão): flags por ambiente,
-# rollout/rollback por kubectl. Migrations (EF_PROJECT) rodam no Argo: Job PreSync no repo de deploy usando a imagem "migrator".
+# O job não faz rollout nem rollback por kubectl. Migrations (EF_PROJECT) rodam no Argo: Job PreSync no repo de deploy usando a imagem "migrator".
 #
 # Permissões que o job precisa (tudo configurado fora do template):
 #   - repositório de deploy: o job token do projeto tem escrita nele (allowlist + permissão adicional)
@@ -50,6 +56,53 @@
 #
 # Nos manifests do deploy, a imagem de cada app é referenciada só pelo nome (ex: "image: api")
 # e o overlay troca pelo digest: é assim que o kustomize sabe o que trocar.
+# Funções usadas pelo deploy e pelo preview (deploy/preview.yml).
+.deploy-lib:
+  script:
+    - |
+      Erro() { echo "[ERRO] $*"; exit 1; }
+      Clonar() { # clona o repo de deploy em ./deploy-repo e entra nele
+        git config --global user.name "ci"
+        git config --global user.email "ci@noreply.${CI_SERVER_FQDN}"
+        git clone --branch "$DEPLOY_BRANCH" "${DEPLOY_REPO_URL:-https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_FQDN}/${DEPLOY_REPO}.git}" deploy-repo >/dev/null 2>&1 \
+          || Erro "não consegui clonar $DEPLOY_REPO (branch $DEPLOY_BRANCH). O job token do projeto precisa de escrita nele (allowlist + permissão adicional)"
+        cd deploy-repo
+      }
+      Publicar() { # mensagem: commit do que está no índice e push, repetindo se alguém chegou antes
+        git diff --cached
+        git commit -q -m "$1"
+        ok=""
+        for i in 1 2 3; do
+          if git push origin "HEAD:$DEPLOY_BRANCH" >/dev/null 2>&1; then ok=1; break; fi
+          echo "[INFO] push recusado (tentativa $i/3), atualizando e tentando de novo"
+          git pull --rebase origin "$DEPLOY_BRANCH" >/dev/null 2>&1 || Erro "rebase com conflito em $DEPLOY_BRANCH"
+        done
+        [ -n "$ok" ] || Erro "não consegui dar push em $DEPLOY_BRANCH de $DEPLOY_REPO (branch protegida ou sem permissão do job token?)"
+        echo "[INFO] Commit $(git rev-parse --short HEAD) enviado para $DEPLOY_BRANCH"
+      }
+      EntrarNoArgo() { # baixa o CLI e troca o id_token do job por um token do Argo
+        CURL_K=""; ARGO_K=""
+        if [ "$ARGOCD_INSECURE" = "true" ]; then CURL_K="-k"; ARGO_K="--insecure"; fi
+        # O CLI vem do próprio servidor, na versão dele (doc do Argo CD: /download/argocd-linux-amd64)
+        # shellcheck disable=SC2086
+        curl -fsS $CURL_K -o /tmp/argocd "https://${ARGOCD_SERVER}/download/argocd-linux-amd64" \
+          || Erro "não consegui baixar o CLI do Argo em https://${ARGOCD_SERVER} (rede do runner ou servidor fora do ar)"
+        chmod +x /tmp/argocd
+        # Troca o id_token do job por um token do Argo (token exchange do Dex). O valor nunca vai para o log.
+        # shellcheck disable=SC2086
+        RESPOSTA=$(curl -fsS $CURL_K "https://${ARGOCD_SERVER}/api/dex/token" --user "argo-cd-cli:" \
+          --data-urlencode "connector_id=$ARGOCD_OIDC_CONNECTOR" \
+          --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
+          --data-urlencode "scope=openid email profile federated:id groups" \
+          --data-urlencode "requested_token_type=urn:ietf:params:oauth:token-type:access_token" \
+          --data-urlencode "subject_token=$ARGOCD_ID_TOKEN" \
+          --data-urlencode "subject_token_type=urn:ietf:params:oauth:token-type:id_token") \
+          || Erro "o Dex do Argo recusou o id_token do job (conector '$ARGOCD_OIDC_CONNECTOR' no dex.config e aud https://${ARGOCD_SERVER})"
+        ARGOCD_AUTH_TOKEN=$(printf '%s' "$RESPOSTA" | jq -r '.access_token // empty')
+        [ -n "$ARGOCD_AUTH_TOKEN" ] || Erro "o Dex do Argo não devolveu access_token"
+        export ARGOCD_AUTH_TOKEN
+      }
+
 .deploy-kubernetes:
   stage: deploy
   image:
@@ -76,9 +129,9 @@
     ARGOCD_INSECURE: "true"
     ARGOCD_OIDC_CONNECTOR: gitlab-ci
   script:
+    - !reference [.deploy-lib, script]
     - |
       set -eu
-      Erro() { echo "[ERRO] $*"; exit 1; }
 
       DOMINIO="${CI_PROJECT_NAMESPACE##*/}"
       APP="${APP_NAME:-${CI_PROJECT_NAME#"$DOMINIO"-}}"
@@ -91,29 +144,31 @@
         fluxo) [ -n "${IMAGE_REFS:-}" ] || Erro "IMAGE_REFS ausente — o dotenv do job de imagem não chegou" ;;
         promocao) [ "$PIPELINE_ENV" != "qa" ] || Erro "promoção leva a imagem do qa para outro ambiente" ;;
         rollback) ;;
+        flag|liberacao) IMAGE_REFS="" ;;
         *) Erro "processo de deploy desconhecido: '$PIPELINE_PROCESS'" ;;
       esac
 
       OVERLAY="$DEPLOY_OVERLAY_DIR/$PIPELINE_ENV"
-      REPO_URL="${DEPLOY_REPO_URL:-https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_FQDN}/${DEPLOY_REPO}.git}"
-
       echo "======================================"
       echo "= DEPLOY ($PIPELINE_PROCESS) → $PIPELINE_ENV ($ARGOCD_APP)"
       echo "======================================"
 
-      if [ -n "${FLAGS_ESTADO:-}" ]; then
-        echo "[AVISO] FLAGS_ESTADO='$FLAGS_ESTADO' NÃO foi aplicado: flags por ambiente ficaram fora desta versão (flag ausente conta como desligado)"
-      fi
-
       # ------------------------------------------------------------
       # 1. Clone do repositório de deploy
       # ------------------------------------------------------------
-      git config --global user.name "ci"
-      git config --global user.email "ci@noreply.${CI_SERVER_FQDN}"
-      git clone --branch "$DEPLOY_BRANCH" "$REPO_URL" deploy-repo >/dev/null 2>&1 \
-        || Erro "não consegui clonar $DEPLOY_REPO (branch $DEPLOY_BRANCH). O job token do projeto precisa de escrita nele (allowlist + permissão adicional)"
-      cd deploy-repo
+      Clonar
       [ -f "$OVERLAY/kustomization.yaml" ] || Erro "$OVERLAY/kustomization.yaml não existe em $DEPLOY_REPO"
+
+      # >>> leitura
+      if [ "${FLAG_READ_ONLY:-false}" = "true" ] && [ "$PIPELINE_PROCESS" = "flag" ]; then
+        jq -Rn '[inputs | select(length > 0) | index("=") as $i | {(.[:$i]): .[$i+1:]}] | add // {}' \
+          < "$([ -f "$OVERLAY/features.env" ] && echo "$OVERLAY/features.env" || echo /dev/null)" > "$CI_PROJECT_DIR/flags-real.json"
+        echo "[INFO] Flags de $PIPELINE_ENV no Git:"
+        cat "$CI_PROJECT_DIR/flags-real.json"
+        : > "$CI_PROJECT_DIR/deploy.env"
+        exit 0
+      fi
+      # <<< leitura
 
       # >>> alvo
       # Qual imagem vai para o ambiente. No fluxo é a que o job de imagem acabou de publicar; na promoção
@@ -145,7 +200,8 @@
             C=$(Commit "$ORIGEM" "$ARTEFATO_SHA")
             [ -n "$C" ] || Erro "o qa nunca recebeu o artefato $ARTEFATO_SHA"
           else
-            C=$(git log -1 --format=%H -- "$ORIGEM")
+            # -G: só commits que mexeram em imagem (um commit só de flags não conta)
+            C=$(git log -1 --format=%H -G'digest:' -- "$ORIGEM")
           fi
           IMAGE_REFS=$(Imagens "$C" "$ORIGEM")
           [ -n "$IMAGE_REFS" ] || Erro "o qa ainda não tem imagem com digest: publique no qa antes de promover"
@@ -159,7 +215,7 @@
             [ -n "$C" ] || Erro "$PIPELINE_ENV nunca rodou o artefato $ROLLBACK_SHA"
           else
             C=""
-            for c in $(git log --format=%H -- "$ARQUIVO"); do
+            for c in $(git log --format=%H -G'digest:' -- "$ARQUIVO"); do
               v=$(Imagens "$c" "$ARQUIVO")
               if [ -n "$v" ] && [ "$v" != "$ATUAL" ]; then C="$c"; break; fi
             done
@@ -187,6 +243,33 @@
       done
       cd - >/dev/null
 
+      # >>> flags
+      case "$PIPELINE_PROCESS" in
+        flag|liberacao) GRAVA_FLAGS=true ;;
+        rollback) GRAVA_FLAGS=false ;;
+        *) if [ -n "${FLAGS_ESTADO:-}" ]; then GRAVA_FLAGS=true; else GRAVA_FLAGS=false; fi ;;
+      esac
+      if [ "$GRAVA_FLAGS" = "true" ]; then
+        ENVS=""
+        JSON=""
+        for kv in $(echo "${FLAGS_ESTADO:-}" | tr ',' ' '); do
+          code="${kv%%=*}"; val="${kv#*=}"
+          case "$val" in true|false) ;; *) Erro "FLAGS_ESTADO inválido em '$kv' (esperado Código=true|false)" ;; esac
+          printf '%s' "$code" | grep -Eq '^[A-Za-z]+[0-9]+[A-Za-z]?$' || Erro "código de Fatia inválido: '$code'"
+          ENVS="$ENVS Features__$code=$val"
+          JSON="${JSON:+$JSON,}\"$code\":$val"
+        done
+        # o .NET lê Features__<código>; o front lê APP_FEATURES_JSON em /features.json
+        # shellcheck disable=SC2086
+        printf '%s\n' $ENVS "APP_FEATURES_JSON={$JSON}" > "$OVERLAY/features.env"
+        export FEATURES_CM="$APP-features"
+        if [ -z "$(yq '.configMapGenerator[] | select(.name == strenv(FEATURES_CM)) | .name' "$OVERLAY/kustomization.yaml")" ]; then
+          yq -i '.configMapGenerator += [{"name": strenv(FEATURES_CM), "envs": ["features.env"]}]' "$OVERLAY/kustomization.yaml"
+        fi
+        echo "[INFO] Flags de $PIPELINE_ENV: ${FLAGS_ESTADO:-<tudo desligado>}"
+      fi
+      # <<< flags
+
       # URL do ambiente para o smoke e o ZAP: o host do Ingress do próprio overlay (APP_URL, se definida, vence)
       if [ -z "${APP_URL:-}" ]; then
         HOST=$(kustomize build "$OVERLAY" | yq ea '[select(.kind == "Ingress") | .spec.tls[0].hosts[0] // .spec.rules[0].host] | .[0] // ""')
@@ -205,44 +288,21 @@
       # ------------------------------------------------------------
       git add -A
       if git diff --cached --quiet; then
-        echo "[INFO] O overlay $OVERLAY já aponta para esses digests — nada a commitar"
+        echo "[INFO] O overlay $OVERLAY já está assim — nada a commitar"
       else
-        git diff --cached
-        git commit -q -m "$PIPELINE_PROCESS $PIPELINE_ENV$NOMES $ARTEFATO (pipeline $CI_PIPELINE_ID)"
-        ok=""
-        for i in 1 2 3; do
-          if git push origin "HEAD:$DEPLOY_BRANCH" >/dev/null 2>&1; then ok=1; break; fi
-          echo "[INFO] push recusado (tentativa $i/3), atualizando e tentando de novo"
-          git pull --rebase origin "$DEPLOY_BRANCH" >/dev/null 2>&1 || Erro "rebase com conflito em $DEPLOY_BRANCH"
-        done
-        [ -n "$ok" ] || Erro "não consegui dar push em $DEPLOY_BRANCH de $DEPLOY_REPO (branch protegida ou sem permissão do job token?)"
-        echo "[INFO] Commit $(git rev-parse --short HEAD) enviado para $DEPLOY_BRANCH"
+        case "$PIPELINE_PROCESS" in
+          # sem o SHA no assunto: promoção e rollback procuram por ele
+          flag|liberacao) MENSAGEM="$PIPELINE_PROCESS $PIPELINE_ENV $APP (pipeline $CI_PIPELINE_ID)" ;;
+          *) MENSAGEM="$PIPELINE_PROCESS $PIPELINE_ENV$NOMES $ARTEFATO (pipeline $CI_PIPELINE_ID)" ;;
+        esac
+        Publicar "$MENSAGEM"
       fi
       SHA=$(git rev-parse HEAD)
 
       # ------------------------------------------------------------
       # 4. Argo CD: atualiza e espera sincronizar + ficar saudável
       # ------------------------------------------------------------
-      CURL_K=""; ARGO_K=""
-      if [ "$ARGOCD_INSECURE" = "true" ]; then CURL_K="-k"; ARGO_K="--insecure"; fi
-      # O CLI vem do próprio servidor, na versão dele (doc do Argo CD: /download/argocd-linux-amd64)
-      # shellcheck disable=SC2086
-      curl -fsS $CURL_K -o /tmp/argocd "https://${ARGOCD_SERVER}/download/argocd-linux-amd64" \
-        || Erro "não consegui baixar o CLI do Argo em https://${ARGOCD_SERVER} (rede do runner ou servidor fora do ar)"
-      chmod +x /tmp/argocd
-      # Troca o id_token do job por um token do Argo (token exchange do Dex). O valor nunca vai para o log.
-      # shellcheck disable=SC2086
-      RESPOSTA=$(curl -fsS $CURL_K "https://${ARGOCD_SERVER}/api/dex/token" --user "argo-cd-cli:" \
-        --data-urlencode "connector_id=$ARGOCD_OIDC_CONNECTOR" \
-        --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
-        --data-urlencode "scope=openid email profile federated:id groups" \
-        --data-urlencode "requested_token_type=urn:ietf:params:oauth:token-type:access_token" \
-        --data-urlencode "subject_token=$ARGOCD_ID_TOKEN" \
-        --data-urlencode "subject_token_type=urn:ietf:params:oauth:token-type:id_token") \
-        || Erro "o Dex do Argo recusou o id_token do job (conector '$ARGOCD_OIDC_CONNECTOR' no dex.config e aud https://${ARGOCD_SERVER})"
-      ARGOCD_AUTH_TOKEN=$(printf '%s' "$RESPOSTA" | jq -r '.access_token // empty')
-      [ -n "$ARGOCD_AUTH_TOKEN" ] || Erro "o Dex do Argo não devolveu access_token"
-      export ARGOCD_AUTH_TOKEN
+      EntrarNoArgo
       # shellcheck disable=SC2086
       /tmp/argocd app get "$ARGOCD_APP" --refresh --server "$ARGOCD_SERVER" $ARGO_K >/dev/null \
         || Erro "o Argo não respondeu para $ARGOCD_APP (o grupo deste projeto precisa estar no RBAC do Argo, argocd-rbac-cm)"
@@ -265,5 +325,7 @@
 
       echo "[INFO] $PIPELINE_PROCESS de $ARTEFATO concluído em $PIPELINE_ENV"
   artifacts:
+    paths:
+      - flags-real.json
     reports:
       dotenv: deploy.env

@@ -9,6 +9,7 @@
 #   ANGULAR_WORKDIR    (opcional)    subpasta do projeto Angular no repositório
 #   ANGULAR_APP_NAME   (default web) nome da app/imagem/deployment
 #   BUILD_COMMAND      (default build) script do package.json
+#   PREVIEW_BUILD_COMMAND (default build:preview) usado no processo preview
 #   NODE_IMAGE         (default)     node:24-alpine
 .build-angular:
   stage: build
@@ -40,6 +41,9 @@
         exit 1
       fi
 
+      # no preview o projeto pode ter um build próprio (sessão e dados falsos, sem API)
+      [ "${PIPELINE_PROCESS:-}" != "preview" ] || BUILD_COMMAND="${PREVIEW_BUILD_COMMAND:-build:preview}"
+
       npm ci --prefer-offline --no-audit --no-fund
       npm run "$BUILD_COMMAND"
 
@@ -55,20 +59,5 @@
   artifacts:
     name: "build-angular-$PIPELINE_TAG"
     expire_in: 7 days
-    paths:
-      - publish/
-
-# Preview estático da Fatia (ADR-0022, ADR-0025): o mesmo bundle, compilado no modo preview
-# (sessão falsa e dados falsos tipados pelo contrato do OpenAPI; sem API nem banco).
-# O projeto declara o script do package.json em PREVIEW_BUILD_COMMAND (default build:preview).
-.build-angular-preview:
-  extends: .build-angular
-  variables:
-    PREVIEW_BUILD_COMMAND: build:preview
-  before_script:
-    - export BUILD_COMMAND="$PREVIEW_BUILD_COMMAND"
-  artifacts:
-    name: "build-angular-preview-$PIPELINE_TAG"
-    expire_in: 1 day
     paths:
       - publish/

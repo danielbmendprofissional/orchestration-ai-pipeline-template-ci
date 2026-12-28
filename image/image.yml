@@ -14,9 +14,9 @@
 # Um job, um modo, decidido pelo PIPELINE_PROCESS (controlar-pipeline):
 #
 #   build    fluxo   → build + push :$PIPELINE_TAG (= SHA) — o Artefato oficial
+#            preview → só o front, push :preview-<fatia>-<sha7> (descartável)
 #
-# Fora desta versão (precisavam de Docker/privileged ou de kubectl; ver README, "Fora desta versão"):
-# imagem efêmera na main (health check), rótulo X.Y.Z, preview, e o `resolve` de promoção/rollback.
+# O rótulo X.Y.Z não passa por aqui (não há build): ver deploy/rotulo.yml.
 #
 # O resultado é o digest de cada imagem (image.env, dotenv), e é por digest — nunca por tag —
 # que o deploy e o scan de imagem trabalham. O digest vem do `--metadata-file` do buildctl.
@@ -69,7 +69,8 @@
       # ------------------------------------------------------------
       case "$PIPELINE_PROCESS" in
         fluxo) MODE=build ;;
-        *) echo "[ERRO] processo '$PIPELINE_PROCESS' não gera imagem nesta versão do template (só 'fluxo')"; exit 1 ;;
+        preview) MODE=preview; BUILD_DOTNET=false ;;
+        *) echo "[ERRO] processo '$PIPELINE_PROCESS' não gera imagem (só 'fluxo' e 'preview')"; exit 1 ;;
       esac
 
       # Credencial do registry (usuário e job token do próprio job; vale só enquanto o job roda)

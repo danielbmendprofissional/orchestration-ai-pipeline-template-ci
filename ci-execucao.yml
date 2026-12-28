@@ -9,8 +9,11 @@
 #   promocao    deploy (copia o digest do qa) → smoke
 #   rollback    deploy (volta o digest anterior) → smoke
 #
-# Fora desta versão (o controlar-pipeline reprova): liberacao, flag, rotulo, preview, preview-destroy
-# e limpeza. Ver README, "Fora desta versão".
+#   flag          deploy (só os flags) → smoke
+#   liberacao     deploy (só os flags, em production) → smoke → ZAP passivo
+#   rotulo        rotulo-imagem (crane tag) → rotulo-versao (tag git + release)
+#   preview       build do front → image → preview (GitOps + Argo)
+#   preview-destroy  apaga o preview do repo de deploy
 include:
   - project: orchestration-ai/ai-pipeline/template-ci
     ref: v1.0.0
@@ -29,6 +32,8 @@ include:
       - /security/gate.yml
       - /deploy/kubernetes.yml
       - /deploy/destinos.yml
+      - /deploy/preview.yml
+      - /deploy/rotulo.yml
       - /verify/smoke-test.yml
 
 # Repete só falha de infraestrutura (runner, rede, API). Erro de script, teste ou gate não repete.
@@ -218,6 +223,35 @@ deploy:
     FWD_ZAP_MODE: $ZAP_MODE
     FWD_SKIP_SECURITY: $SKIP_SECURITY
     FWD_IMAGE_REFS: $IMAGE_REFS
+
+# ============================================================
+# = RÓTULO E PREVIEW
+# ============================================================
+rotulo-imagem:
+  extends: .rotulo-imagem
+  rules:
+    - !reference [.rules-rotulo, rules]
+
+rotulo-versao:
+  extends: .rotulo-versao
+  needs:
+    - job: rotulo-imagem
+  rules:
+    - !reference [.rules-rotulo, rules]
+
+preview:
+  extends: .preview-deploy
+  needs:
+    - job: build-image
+      artifacts: true
+  rules:
+    - !reference [.rules-preview, rules]
+
+preview-destroy:
+  extends: .preview-destroy
+  needs: []
+  rules:
+    - !reference [.rules-preview-destroy, rules]
 
 # ============================================================
 # = VERIFICAÇÃO PÓS-DEPLOY

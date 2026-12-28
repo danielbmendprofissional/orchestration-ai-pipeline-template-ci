@@ -12,7 +12,11 @@ ci-template (pai)                          ci-execucao (filho) — os jobs depen
   definir-kind        ─┼─► disparar ──►      fluxo    build ─ image(BuildKit, :SHA) ─ trivy ─ gate ─ deploy (git + Argo) ─ smoke ─ ZAP ativo (opcional)
                                              promocao deploy (digest do qa → production) ─ smoke
                                              rollback deploy (digest anterior) ─ smoke
-                                             (fora desta versão: liberacao · flag · rotulo · preview · limpeza)
+                                             flag     deploy (só os flags) ─ smoke
+                                             liberacao deploy (flags em production) ─ smoke ─ ZAP passivo (opcional)
+                                             rotulo   crane tag X.Y.Z ─ tag git e release
+                                             preview  build do front ─ image ─ pasta no repo de deploy + Argo
+                                             preview-destroy  apaga a pasta
 ```
 
 ## Princípios
@@ -268,20 +272,21 @@ Com `REVIEW_GATE_ENABLED: "true"` no projeto, push em `feature/*` e `hotfix/*` r
 
 Com `FECHAR_FATIA_ENABLED: "true"`, o push na `main` (o merge de uma MR, feito pelo bot) roda o job `fechar-fatia` (`review/fechar-fatia.yml`, nenhuma IA): acha o código da fatia na MR mergeada (branch `feature/b2-…` ou título `B2 — …`), espera todas as MRs da fatia nos repositórios de `SLICE_REPOS` estarem mergeadas (numa Fatia `api + frontend`, a última) e então comenta na issue-mãe, fecha as filhas e a mãe e tira o label `em-execucao`. Variáveis do projeto: `WORKSPACE_PROJECT` (caminho do projeto das issues) e `SLICE_REPOS` (repositórios de código, separados por espaço). O `GITLAB_TOKEN` precisa enxergar **todos** esses projetos — use um *group access token* (escopo `api`, Developer) mascarado no grupo. O job é `allow_failure`: se falhar, o `/implement-task` seguinte fecha a fatia. A destruição do preview é do processo `preview-destroy`, disparado pela Esteira no merge ou no fechamento da MR.
 
+## Flags, rótulo e preview
+
+Nada fora do Argo CD mexe no cluster: o CI só escreve no Git.
+
+- **Flags** (`flag`, `liberacao` e o que vier no `fluxo`/`promocao`): o estado completo do ambiente (`FLAGS_ESTADO`, vindo da Esteira; nos repositórios dela, `FEATURE_FLAGS`) vira `features.env` no overlay, lido pelo `configMapGenerator` `<app>-features`. O nome do ConfigMap leva o hash do conteúdo, então mudar um flag troca os Pods. A base da app só referencia `<app>-features` (`optional: true`). `rollback` não mexe em flag. `FLAG_READ_ONLY=true` publica `flags-real.json` com o que está no Git.
+- **Rótulo** (`rotulo`, [deploy/rotulo.yml](deploy/rotulo.yml)): `:X.Y.Z` no mesmo digest de `:SHA`, sem rebuild (`crane tag`), e a tag git com a release (job token). Versão usada não muda de imagem.
+- **Preview** ([deploy/preview.yml](deploy/preview.yml)): só o front, sem API nem banco. O projeto declara `PREVIEW_BUILD_COMMAND` (default `build:preview`). O repo de deploy precisa do overlay `qa` (o Ingress é copiado dele) e do agendamento de limpeza; a plataforma precisa do ApplicationSet de previews e do namespace `app-preview`.
+
 ## Fora desta versão
 
-O desenho anterior do template usava Docker-in-Docker (`privileged`) e `kubectl` no cluster. Na plataforma, o runner não tem privilégio e **nada fora do Argo CD mexe no cluster**. O que dependia disso saiu da v1.0.0. Cada item reprova com mensagem clara (não passa em silêncio) e precisa de um caminho que passe pelo Argo antes de voltar. Os arquivos `deploy/flags.yml` e `deploy/preview.yml` continuam no repositório como referência, mas o `ci-execucao.yml` não os inclui.
-
-| O que | Por que saiu | Como reprova |
-|---|---|---|
-| `liberacao` e `flag` (flags por ambiente) | Criavam o ConfigMap `<projeto>-features` e reiniciavam os pods por `kubectl` | `controlar-pipeline`; no `fluxo`, `FLAGS_ESTADO` só gera um aviso (flag ausente = desligado) |
-| Rollout/rollback por `kubectl` | O Argo faz o rollout; o job espera `Synced` e `Healthy` | — |
-| `rotulo` (tag `X.Y.Z`) | Usava `docker buildx imagetools create` | `controlar-pipeline` |
-| `preview`, `preview-destroy`, `limpeza` | Publicavam nginx no cluster por `kubectl` | `controlar-pipeline` |
-| Imagem efêmera na `main` (health check) | Subia o container com `docker run` | Sai: o smoke no qa cobre |
-| `hml` | Ainda não existe overlay de `hml` no repo de deploy | — |
-
-O pipeline do **próprio** repositório do template (`.gitlab-ci.yml`) roda os testes e publica `security-scanner` e `opengrep` com BuildKit, nos mesmos runners do cluster.
+| O que | Por que |
+|---|---|
+| Rollout/rollback por `kubectl` | O Argo faz o rollout; o job espera `Synced` e `Healthy` |
+| Imagem efêmera na `main` (health check) | Subia o container com `docker run`; o smoke no qa cobre |
+| `hml` | Ainda não existe overlay de `hml` no repo de deploy |
 
 ## Setup único
 
@@ -306,10 +311,10 @@ O pipeline do **próprio** repositório do template (`.gitlab-ci.yml`) roda os t
 ci-template.yml / ci-execucao.yml   pai e filho
 common/        controlar-pipeline (decide o processo, autoriza com a Esteira + definir-kind), rules, nginx (padrão do front em seções)
 review/        gate de code review em feature/* e hotfix/* e fechamento da fatia no merge na main (opt-in)
-build/ test/   .NET e Angular (+ build do preview, hoje sem uso)
-image/         build da imagem com BuildKit rootless (modo `fluxo`)
+build/ test/   .NET e Angular
+image/         build da imagem com BuildKit rootless (modos `fluxo` e `preview`)
 security/      trivy, opengrep, checkov, betterleaks, gate, zap (ativo e passivo)
-deploy/        kubernetes (GitOps: digest no repo de deploy + espera do Argo), destinos (deploy por Destino); flags e preview ficam fora da v1.0.0
+deploy/        kubernetes (GitOps: digest no repo de deploy + espera do Argo), destinos (deploy por Destino), preview (GitOps) e rotulo
 verify/        smoke-test (só leitura)
 tools/         security-scanner (CLI .NET: scan local + aggregate/gate) e opengrep (imagem)
 examples/      consumo .NET, Angular e monorepo, nginx, kustomize, .security-ignore
@@ -324,4 +329,4 @@ docs/          pipeline trunk-based e contrato v2 com a Esteira
 4. **Scan autenticado do ZAP**: sem login, o scan de API só vê o que responde sem sessão (quase tudo dá 401).
 5. **Smoke e ZAP no `production`**: o `promocao` faz smoke; DAST passivo ficou fora.
 6. **Jobs como UID 1000**: build, testes, Trivy, Opengrep, Checkov, BetterLeaks, gate e ZAP agora rodam sem root, com seccomp padrão, `drop ALL` e rede só na 443. Os que só trocaram `apk add` por uma imagem com as ferramentas estão validados; os demais ainda precisam rodar no runner real para confirmar que não dependem de root.
-7. **`promocao`, `rollback`, flags, rótulo e preview**: ver [Fora desta versão](#fora-desta-versão).
+7. **Flags, rótulo e preview**: testados só fora do GitLab (`tools/tests/`); falta rodar no pipeline real.

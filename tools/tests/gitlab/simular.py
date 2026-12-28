@@ -215,6 +215,16 @@ erros += cenario("ci-execucao.yml", "filho · fluxo sem segurança", {**COMUM, "
                  "SKIP_SECURITY": "true"}, ["build-image", "deploy"], ["security-gate"])
 erros += cenario("ci-execucao.yml", "filho · fluxo sem deploy", {**COMUM, "PIPELINE_PROCESS": "fluxo", "PIPELINE_ENV": "qa",
                  "SKIP_DEPLOY": "true"}, ["build-image"], ["deploy", "gerar-deploy"])
+BASE = {**COMUM, "BUILD_DOTNET": "false", "BUILD_ANGULAR": "true"}
+for proc in ("flag", "liberacao"):
+    erros += cenario("ci-execucao.yml", "filho · " + proc, {**BASE, "PIPELINE_PROCESS": proc, "PIPELINE_ENV": "production"},
+                     ["gerar-deploy", "deploy"], ["build-angular", "build-image", "security-gate", "preview"])
+erros += cenario("ci-execucao.yml", "filho · rotulo", {**BASE, "PIPELINE_PROCESS": "rotulo"},
+                 ["rotulo-imagem", "rotulo-versao"], ["build-image", "deploy"])
+erros += cenario("ci-execucao.yml", "filho · preview", {**BASE, "PIPELINE_PROCESS": "preview"},
+                 ["build-angular", "build-image", "preview"], ["deploy", "gerar-deploy", "security-gate"])
+erros += cenario("ci-execucao.yml", "filho · preview-destroy", {**BASE, "PIPELINE_PROCESS": "preview-destroy"},
+                 ["preview-destroy"], ["build-image", "deploy"])
 # pipeline pai (ci-template.yml)
 PAI = {"CI_DEFAULT_BRANCH": "main", "ESTEIRA_FALLBACK": "true"}
 erros += cenario("ci-template.yml", "pai · push na main", {**PAI, "CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "main"},

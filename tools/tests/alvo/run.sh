@@ -46,6 +46,11 @@ confere "rollback para um artefato escolhido" "web=reg/web@sha256:bbb $S2" "$(ro
 printf 'images:\n- name: web\n  newName: reg/web\n  digest: sha256:aaa\n' > apps/d/a/overlays/production/kustomization.yaml
 git commit -qam "rollback production web $S1 (pipeline 9)"
 confere "rollback repetido não desfaz"        "web=reg/web@sha256:aaa $S1" "$(roda rollback production)"
+# um commit só de flags no kustomization não pode virar "a versão anterior" nem "o que está no qa"
+grava qa ccc $S2
+printf 'configMapGenerator: []\n' >> apps/d/a/overlays/qa/kustomization.yaml && git commit -qam "flag qa a (pipeline 3)"
+confere "promoção ignora commit só de flags"  "web=reg/web@sha256:ccc $S2" "$(roda promocao production)"
+confere "rollback ignora commit só de flags"  "web=reg/web@sha256:bbb $S2" "$(roda rollback qa)"
 printf 'images:\n- name: web\n' > apps/d/a/overlays/qa/kustomization.yaml && git commit -qam vazio
 confere "promoção sem imagem no qa falha"     "ERRO o qa ainda não tem"    "$(roda promocao production || true)"
 [ "$FALHAS" -eq 0 ] || exit 1
