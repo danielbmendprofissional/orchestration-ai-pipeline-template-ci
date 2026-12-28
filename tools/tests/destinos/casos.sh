@@ -101,6 +101,17 @@ roda c7c '[]'
 tem c7c 'dast-zap' deploy-destinos.yml && falha "sem Destino não há DAST" || passa "sem Destino não há DAST"
 unset ZAP_MODE DAST_ENABLED
 
+echo "[caso] promoção com versão rotula o que foi promovido"
+export PIPELINE_PROCESS=promocao PIPELINE_VERSION=1.2.0
+roda cv 'null'
+saiu cv 0 && passa "exit 0" || falha "exit 0"
+[ "$(yq e '.rotulo-imagem.needs[0]' "$TMP/cv/deploy-destinos.yml")" = "deploy-padrao" ] && passa "rótulo depois do deploy" || falha "rótulo depois do deploy"
+[ "$(yq e '.rotulo-versao.variables.PIPELINE_VERSION' "$TMP/cv/deploy-destinos.yml")" = "1.2.0" ] && passa "leva a versão" || falha "leva a versão"
+export PIPELINE_PROCESS=fluxo
+roda cf 'null'
+tem cf 'rotulo-imagem:' deploy-destinos.yml && falha "fluxo não rotula" || passa "fluxo não rotula"
+unset PIPELINE_PROCESS PIPELINE_VERSION
+
 echo
 echo "$((TOTAL - FALHAS))/$TOTAL verificações passaram"
 rm -rf "$TMP"

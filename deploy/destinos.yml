@@ -77,6 +77,7 @@
             - /verify/smoke-test.yml
             - /security/gate.yml
             - /security/zap.yml
+            - /deploy/rotulo.yml
 
       default:
         retry:
@@ -182,6 +183,31 @@
           } >> "$OUT"
           echo "[INFO] DAST $ZAP_MODE depois de smoke-$PREV" ;;
       esac
+
+      # promoção com PIPELINE_VERSION: rotula o que o 1º Destino recebeu, depois do smoke do último
+      if [ "${PIPELINE_PROCESS:-}" = "promocao" ] && [ -n "${PIPELINE_VERSION:-}" ] && [ "$QTD" -gt 0 ]; then
+        {
+          echo ""
+          echo "rotulo-imagem:"
+          echo "  extends: .rotulo-imagem"
+          echo "  stage: verify"
+          echo "  needs:"
+          echo "    - deploy-$PRIMEIRO"
+          echo "    - job: smoke-$PREV"
+          echo "      artifacts: false"
+          echo "  variables:"
+          echo "    PIPELINE_VERSION: \"$PIPELINE_VERSION\""
+          echo ""
+          echo "rotulo-versao:"
+          echo "  extends: .rotulo-versao"
+          echo "  stage: verify"
+          echo "  needs:"
+          echo "    - rotulo-imagem"
+          echo "  variables:"
+          echo "    PIPELINE_VERSION: \"$PIPELINE_VERSION\""
+        } >> "$OUT"
+        echo "[INFO] versão $PIPELINE_VERSION depois de smoke-$PREV"
+      fi
 
       echo "DESTINOS_QTD=$QTD" > "$ENV_OUT"
       URL=$(printf '%s' "$LISTA" | jq -r '.[0].configuracao.APP_URL // empty')

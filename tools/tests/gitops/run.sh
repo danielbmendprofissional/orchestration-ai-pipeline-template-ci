@@ -19,6 +19,7 @@ trecho deploy/kubernetes.yml flags
 trecho deploy/preview.yml preview
 trecho deploy/kubernetes.yml leitura
 trecho deploy/kubernetes.yml vencidos
+trecho deploy/rotulo.yml rotulo
 # o script inteiro do controlar-pipeline
 tr -d '\r' < "$RAIZ/common/controlar-pipeline.yml" | yq '.[".controlar-pipeline"].script[0]' > "$TMP/controle.sh"
 
@@ -122,6 +123,8 @@ aceita "liberação" PIPELINE_PROCESS=liberacao FEATURE_FLAGS=B2=true
 tem "liberação é em production" 'PIPELINE_ENV=production' c/context.env
 tem "liberação tem DAST passivo" 'ZAP_MODE=passive' c/context.env
 aceita "rótulo" PIPELINE_PROCESS=rotulo PIPELINE_VERSION=1.2.0
+aceita "promoção com versão" PIPELINE_PROCESS=promocao PIPELINE_VERSION=1.2.0
+recusa "promoção com versão inválida" PIPELINE_PROCESS=promocao PIPELINE_VERSION=1.2
 recusa "rótulo com v" PIPELINE_PROCESS=rotulo PIPELINE_VERSION=v1.2.0
 aceita "preview numa feature" PIPELINE_PROCESS=preview PREVIEW_FATIA=b2 CI_COMMIT_BRANCH=feature/x
 tem "tag descartável" 'PIPELINE_TAG=preview-b2-0123456' c/context.env
@@ -153,4 +156,29 @@ mkdir -p v/previews/d/web/velho v/previews/d/web/novo
   && echo 1 > previews/d/web/velho/expira-em && echo 9999999999 > previews/d/web/novo/expira-em \
   && git add -A && git commit -qm x && sh -c 'set -eu; . "$0"; ApagarVencidos' "$TMP/vencidos.sh" >/dev/null)
 [ ! -e v/previews/d/web/velho ] && [ -f v/previews/d/web/novo/expira-em ] && ok "apaga só o vencido" || ko "apaga só o vencido"
+# rótulo, com um crane de mentira: registra o que seria marcado
+mkdir -p bin && cat > bin/crane <<'C'
+#!/bin/sh
+case "$1 $2" in
+  "digest "*"@sha256:"*) echo "${2#*@}" ;;
+  "digest "*":1.0.0") echo sha256:outra ;;
+  "digest "*":9.9.9") exit 1 ;;
+  "digest "*) case "$2" in *nunca*) exit 1 ;; *:1.*|*:2.*) exit 1 ;; *) echo sha256:abc ;; esac ;;
+  "tag "*) echo "$2 $3" >> marcadas ;;
+esac
+C
+chmod +x bin/crane
+SHA=0123456789012345678901234567890123456789
+rotulo() { # VAR=valor...
+  rm -f marcadas rotulo.env
+  env PATH="$TMP/bin:$PATH" PIPELINE_VERSION=1.2.0 CI_REGISTRY_IMAGE=reg/app ANGULAR_APP_NAME=web "$@" \
+    sh -c 'set -eu; Erro() { echo "ERRO $*"; exit 1; }; . "$0"' "$TMP/rotulo.sh" > saida.txt 2>&1
+}
+rotulo ROTULO_REFS="web=reg/app/web@sha256:abc" ARTEFATO=$SHA PIPELINE_TAG=outro
+tem "rótulo marca a imagem promovida" 'reg/app/web@sha256:abc 1.2.0' marcadas
+tem "rótulo usa o commit promovido" "ROTULO_SHA=$SHA" rotulo.env
+rotulo BUILD_DOTNET=true DOTNET_APPS="api=x.csproj" EF_PROJECT=d PIPELINE_TAG=$SHA
+[ "$(wc -l < marcadas)" = 2 ] && ok "rótulo marca api e migrator" || ko "rótulo marca api e migrator"
+rotulo ROTULO_REFS="web=reg/app/web@sha256:abc" ARTEFATO=$SHA PIPELINE_VERSION=1.0.0 && ko "versão de outra imagem é recusada" || ok "versão de outra imagem é recusada"
+rotulo BUILD_ANGULAR=true PIPELINE_TAG=$SHA ANGULAR_APP_NAME=nunca && ko "commit não publicado é recusado" || ok "commit não publicado é recusado"
 [ "$FALHAS" -eq 0 ] || exit 1

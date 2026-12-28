@@ -6,7 +6,9 @@
 # Não passa pelo Argo: nada muda no cluster.
 #
 #   PIPELINE_VERSION  X.Y.Z, sem "v". Uma versão nunca muda de imagem.
-#   ARTEFATO_SHA      o commit publicado (default: o do pipeline, no disparo manual)
+#   ARTEFATO_SHA      o commit publicado (processo `rotulo`, usado pela Esteira)
+#
+# Na mão não precisa de SHA: `promocao` com PIPELINE_VERSION rotula o que foi promovido (deploy/destinos.yml).
 #
 # A tag git é criada com o job token, em nome de quem disparou: se X.Y.Z for tag protegida, essa pessoa
 # (ou o bot) precisa estar em "Allowed to create".
@@ -29,24 +31,41 @@
       Erro() { echo "[ERRO] $*"; exit 1; }
       printf '%s' "$CI_JOB_TOKEN" | crane auth login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
 
-      IMAGENS=""
-      if [ "${BUILD_DOTNET:-false}" = "true" ]; then
-        for entry in $DOTNET_APPS; do IMAGENS="$IMAGENS ${entry%%=*}"; done
-        [ -z "${EF_PROJECT:-}" ] || IMAGENS="$IMAGENS migrator"
+      # >>> rotulo
+      # origem de cada imagem: o que a promoção acabou de levar (ROTULO_REFS) ou a tag do commit
+      ORIGENS=""
+      if [ -n "${ROTULO_REFS:-}" ]; then
+        SHA="${ARTEFATO:-}"
+        for par in $(echo "$ROTULO_REFS" | tr ',' ' '); do ORIGENS="$ORIGENS ${par#*=}"; done
+      else
+        SHA="$PIPELINE_TAG"
+        IMAGENS=""
+        if [ "${BUILD_DOTNET:-false}" = "true" ]; then
+          for entry in $DOTNET_APPS; do IMAGENS="$IMAGENS ${entry%%=*}"; done
+          [ -z "${EF_PROJECT:-}" ] || IMAGENS="$IMAGENS migrator"
+        fi
+        [ "${BUILD_ANGULAR:-false}" != "true" ] || IMAGENS="$IMAGENS $ANGULAR_APP_NAME"
+        for nome in $IMAGENS; do ORIGENS="$ORIGENS $CI_REGISTRY_IMAGE/$nome:$SHA"; done
       fi
-      [ "${BUILD_ANGULAR:-false}" != "true" ] || IMAGENS="$IMAGENS $ANGULAR_APP_NAME"
+      printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$' || Erro "não sei qual commit rotular (veio '$SHA')"
+      [ -n "$ORIGENS" ] || Erro "nenhuma imagem para rotular"
+      Repo() { case "$1" in *@*) echo "${1%@*}" ;; *) echo "${1%:*}" ;; esac; }
 
       # primeiro confere todas, depois marca: não deixa a versão pela metade
-      for nome in $IMAGENS; do
-        repo="$CI_REGISTRY_IMAGE/$nome"
-        NOVO=$(crane digest "$repo:$PIPELINE_TAG") || Erro "$repo:$PIPELINE_TAG não existe: esse commit nunca foi publicado"
-        ATUAL=$(crane digest "$repo:$PIPELINE_VERSION" 2>/dev/null || true)
-        [ -z "$ATUAL" ] || [ "$ATUAL" = "$NOVO" ] || Erro "a versão $PIPELINE_VERSION já é de outra imagem em $repo"
+      for ref in $ORIGENS; do
+        NOVO=$(crane digest "$ref") || Erro "$ref não existe: esse commit nunca foi publicado"
+        ATUAL=$(crane digest "$(Repo "$ref"):$PIPELINE_VERSION" 2>/dev/null || true)
+        [ -z "$ATUAL" ] || [ "$ATUAL" = "$NOVO" ] || Erro "a versão $PIPELINE_VERSION já é de outra imagem em $(Repo "$ref")"
       done
-      for nome in $IMAGENS; do
-        crane tag "$CI_REGISTRY_IMAGE/$nome:$PIPELINE_TAG" "$PIPELINE_VERSION"
-        echo "[INFO] $nome:$PIPELINE_VERSION → $PIPELINE_TAG"
+      for ref in $ORIGENS; do
+        crane tag "$ref" "$PIPELINE_VERSION"
+        echo "[INFO] $(Repo "$ref"):$PIPELINE_VERSION → $ref"
       done
+      echo "ROTULO_SHA=$SHA" > rotulo.env
+      # <<< rotulo
+  artifacts:
+    reports:
+      dotenv: rotulo.env
 
 .rotulo-versao:
   stage: deploy
@@ -59,8 +78,8 @@
   variables:
     HOME: /tmp
   script:
-    - echo "[INFO] tag git e release $PIPELINE_VERSION no commit $PIPELINE_TAG"
+    - echo "[INFO] tag git e release $PIPELINE_VERSION no commit $ROTULO_SHA"
   release:
     tag_name: $PIPELINE_VERSION
-    ref: $PIPELINE_TAG
-    description: "Artefato $PIPELINE_TAG"
+    ref: $ROTULO_SHA
+    description: "Artefato $ROTULO_SHA"

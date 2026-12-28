@@ -56,6 +56,7 @@
           [ -n "$(printenv "$v" || true)" ] || Erro "variável obrigatória ausente para o processo '$PROCESS': $v"
         done
       }
+      EhVersao() { printf '%s' "$1" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; }
       EhSha() { printf '%s' "$1" | grep -Eq '^[0-9a-f]{40}$'; }
 
       SRC="${CI_PIPELINE_SOURCE:-}"
@@ -150,6 +151,8 @@
           ENV_NAME="${PIPELINE_ENV:-production}"
           [ "$ENV_NAME" = "production" ] || Erro "promoção vai para production (recebido: $ENV_NAME)"
           TAG="${ARTEFATO_SHA:-$CI_COMMIT_SHA}"
+          # opcional: dá a versão ao que for promovido (o deploy resolve qual é a imagem)
+          [ -z "${PIPELINE_VERSION:-}" ] || EhVersao "$PIPELINE_VERSION" || Erro "PIPELINE_VERSION inválida (esperado X.Y.Z, sem 'v'): $PIPELINE_VERSION"
           ;;
         rollback)
           [ "$FALLBACK" = "true" ] || Exige ROLLBACK_SHA ROLLBACK_MOTIVO
@@ -169,7 +172,7 @@
           ;;
         rotulo)
           Exige PIPELINE_VERSION
-          printf '%s' "$PIPELINE_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' \
+          EhVersao "$PIPELINE_VERSION" \
             || Erro "PIPELINE_VERSION inválida (esperado X.Y.Z, sem 'v'): $PIPELINE_VERSION"
           [ "$FALLBACK" = "true" ] || Exige ARTEFATO_SHA
           TAG="${ARTEFATO_SHA:-$CI_COMMIT_SHA}"

@@ -1,6 +1,7 @@
 # Pipeline trunk-based: processos, ordem e regras
 
-> **v1.0.0:** todos os processos abaixo existem, menos o `hml`, que descreve o desenho completo.
+> **v1.0.0:** todos os processos abaixo existem, menos o `hml`, que descreve o desenho completo. Na tela do GitLab
+> aparecem só `fluxo`, `promocao`, `rollback`, `flag`, `preview` e `preview-destroy`; `liberacao` e `rotulo` são da Esteira.
 
 Substitui `fluxo-de-tags.md` (modelo antigo `dev → qa → hml → main` com tags `vX.Y.Z-rcN`, que **não existe mais**).
 Decisões de origem: ADRs 0018 a 0025 da Esteira (`ai-pipeline/esteira/docs/adr/`).

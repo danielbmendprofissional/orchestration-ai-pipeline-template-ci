@@ -52,7 +52,7 @@ security-scanner-build:
     DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
     NUGET_PACKAGES: /tmp/.nuget/packages
   script:
-    - dotnet build tools/security-scanner/src/SecurityScanner.Cli -c Release
+    - sh tools/tests/gate/run.sh
 
 # Gerador do deploy por Destino (deploy/destinos.yml): testa o mesmo código que roda no job.
 # alpine/k8s já traz jq e yq (o runner roda como UID 1000, então `apk add` não funciona).
@@ -65,6 +65,7 @@ destinos-testes:
     - sh tools/tests/destinos/run.sh
     - sh tools/tests/alvo/run.sh
     - sh tools/tests/gitops/run.sh
+    - sh tools/tests/imagem/run.sh
 
 # Toda referência de versão do template precisa bater com a tag sendo publicada
 # (include ref + imagens default) — senão um projeto fixado em vX puxa arquivo de vY.

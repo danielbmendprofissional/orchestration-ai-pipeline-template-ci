@@ -109,6 +109,7 @@
       # ------------------------------------------------------------
       # Dockerfiles padrão (usados quando o projeto não traz o seu)
       # ------------------------------------------------------------
+      # >>> dockerfile
       GerarDockerfile() {
         name="$1"; kind="$2"; out="$3"
         if [ "$kind" = "angular" ]; then
@@ -118,7 +119,7 @@
           # Configuração do nginx: padrão do template + ajustes do projeto (common/nginx.yml).
           # Roda em $(...): toda a saída vai pro stderr, o stdout é só o caminho do Dockerfile.
           {
-            NginxPrepare "$CI_PROJECT_DIR/$NGINX_DIR/ajustes.conf"
+            NginxPrepare "$CI_PROJECT_DIR/$NGINX_DIR/ajustes.conf" &&
             NginxRender ".ci-nginx/$name"
           } >&2 || exit 1
           {
@@ -163,6 +164,8 @@
           } > "$out"
         fi
       }
+
+      # <<< dockerfile
 
       DockerfileDe() {
         name="$1"; kind="$2"

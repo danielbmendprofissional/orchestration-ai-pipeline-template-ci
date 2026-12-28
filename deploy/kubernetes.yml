@@ -334,6 +334,10 @@
         Erro "$ARGOCD_APP está Synced na revisão $(echo "$REV" | cut -c1-7), que NÃO contém o commit $(echo "$SHA" | cut -c1-7) do deploy"
       fi
 
+      # o rótulo da promoção (deploy/rotulo.yml) marca exatamente o que foi promovido
+      if [ "$PIPELINE_PROCESS" = "promocao" ]; then
+        printf 'ARTEFATO=%s\nROTULO_REFS=%s\n' "$ARTEFATO" "$IMAGE_REFS" >> "$CI_PROJECT_DIR/deploy.env"
+      fi
       echo "[INFO] $PIPELINE_PROCESS de $ARTEFATO concluído em $PIPELINE_ENV"
   artifacts:
     paths:
