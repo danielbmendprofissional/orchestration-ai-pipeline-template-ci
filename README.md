@@ -9,7 +9,7 @@ Este README é o estado atual do template (não histórico). Ao mudar algo, atua
 ```
 ci-template (pai)                          ci-execucao (filho) — os jobs dependem do PIPELINE_PROCESS
   controlar-pipeline  ─┐                     mr/main  build ─ test ─ scans de código ─ gate
-  definir-kind        ─┼─► disparar ──►      fluxo    build ─ image(BuildKit, :SHA) ─ trivy ─ gate ─ deploy (git + Argo) ─ smoke ─ ZAP ativo
+  definir-kind        ─┼─► disparar ──►      fluxo    build ─ image(BuildKit, :SHA) ─ trivy ─ gate ─ deploy (git + Argo) ─ smoke ─ ZAP ativo (opcional)
                                              promocao deploy (digest do qa → production) ─ smoke
                                              rollback deploy (digest anterior) ─ smoke
                                              (fora desta versão: liberacao · flag · rotulo · preview · limpeza)
@@ -150,7 +150,11 @@ Substituir `hardening-uri`/`hardening-locations`/`security-headers` remove as pr
 |---|---|
 | `ARGOCD_APP` | Opcional. Por convenção é `<domínio>-<app>-<ambiente>` (domínio = grupo do GitLab; app = projeto sem o prefixo). Quem foge declara `APP_NAME` |
 | `DEPLOY_OVERLAY_DIR` | Pasta, no repo de deploy, com uma subpasta por ambiente (ex: `apps/esteira/api/overlays` → o deploy de `qa` mexe em `apps/esteira/api/overlays/qa`) |
-| `APP_URL` | URL pública do ambiente — environment do GitLab, smoke-test e ZAP. Vazio = smoke/ZAP pulados |
+| `APP_URL` | Opcional. Sem ela, o deploy usa o host do Ingress do overlay e o passa ao smoke e ao ZAP |
+| `DAST_ENABLED` | `"true"` liga o ZAP no qa (padrão `"false"`: o scan ativo é demorado) |
+| `OPENAPI_PATH` | Projeto de API (ex: `/openapi/v1.json`): o ZAP faz o scan de API guiado pelo documento |
+| `INGRESS_CONNECT_TO` | Grupo, só em cluster local: `traefik.kube-system.svc:443`. O `curl` do smoke conecta aí |
+| `INGRESS_CA_CERT` | Grupo, só com autoridade local: certificado público da CA em base64 (Variable, Masked and hidden) |
 | `SMOKE_EXTRA_URLS` | Opcional: URLs completas a mais pro smoke-test, separadas por espaço (monorepo: a API no host próprio) |
 
 **Destinos vindos da Esteira.** Quando o `esteira-abrir` devolve `destinos` (contrato `docs/contrato-pipeline-v2.md`), `ARGOCD_APP`, `DEPLOY_OVERLAY_DIR`, `DEPLOY_REPO`, `DEPLOY_BRANCH`, `ARGOCD_TIMEOUT`, `APP_URL`, `SMOKE_EXTRA_URLS` e `HEALTH_PATH` de cada Destino vêm da Esteira e valem **só no job daquele Destino**, por cima destas variáveis. Sem `destinos` na resposta (Esteira antiga, `ESTEIRA_FALLBACK=true`), nada muda: um deploy com as variáveis acima. No GitLab continuam segredos, segurança, globais e o que define o build (`APP_TECHNOLOGY`, `DOTNET_APPS`...).
@@ -237,14 +241,18 @@ Erro de script, teste ou gate **não** repete. O `default` não passa para pipel
 | Checkov | `security-checkov` | `mr`, `main` | IaC — Dockerfile, Kubernetes, Kustomize |
 | BetterLeaks | `security-betterleaks` | `mr`, `main` | Segredos no código |
 | Trivy (image) | `security-trivy-image` | `fluxo` | CVEs da imagem, por digest |
-| ZAP | `dast-zap` + `dast-gate` | pós-deploy | DAST **ativo** no qa; nenhum no review |
+| ZAP | `dast-zap` + `dast-gate` | depois do deploy, no pipeline por Destino | DAST **ativo** no qa, só com `DAST_ENABLED: "true"` |
 
 **Gate** (`security-gate`, imagem `tools/security-scanner`, comando `aggregate`): achado em `SECURITY_FAIL_ON` **só avisa na `mr`** (job laranja), **bloqueia na `main` e no `fluxo`** (salvo Exceção aprovada na Esteira; o Atalho não pula o gate). Relatório consolidado JSON + PDF como artifact. O DAST roda depois do deploy: não impede aquele deploy, deixa a pipeline vermelha antes da próxima promoção; **em produção só alerta** (job laranja).
 
 - **Falso positivo**: `.security-ignore` na raiz do projeto ([exemplo](examples/.security-ignore)) — `ruleId` ou `ferramenta:ruleId`, sempre com motivo. Continua no relatório, não conta pro bloqueio. No Opengrep o ruleId vem com o caminho (`opt.opengrep-rules.csharp.lang.security.sqli.csharp-sqli`) — copie do log do gate.
 - **Checkov sem API key não informa severidade**: os achados entram como `UNKNOWN` e não bloqueiam — são informativos.
 - **Severidade normalizada**: `ERROR` do Opengrep conta como HIGH; segredo do BetterLeaks é sempre HIGH.
-- **Imagem do ZAP**: `zaproxy/zap-stable:2.17.0`, fixada por versão (`ZAP_IMAGE`); pinar também o digest ao publicar uma versão do template.
+- **Imagem do ZAP**: `zaproxy/zap-stable:2.17.0`, fixada por versão e digest (`ZAP_IMAGE`).
+
+### Publicar só com a `main` verde
+
+Na `main`, o último job (`registrar-ci-aprovado`) grava o pacote genérico `ci-aprovado/<sha>` no registry de pacotes do projeto. O `fluxo` procura o pacote do SHA e reprova se não existir ([pacotes com job token](https://docs.gitlab.com/user/packages/generic_packages/)). Não há configuração por projeto. Protege o processo, não um desenvolvedor mal-intencionado, que consegue gravar o pacote. Com `SKIP_SECURITY=true` a marca não é gravada.
 
 Scan local, fora da esteira (mesmas ferramentas e versões, via Docker), a partir da raiz deste repo:
 
@@ -313,7 +321,7 @@ docs/          pipeline trunk-based e contrato v2 com a Esteira
 1. **Servidor do contrato v2** na `esteira-api`: o template já implementa o cliente (`esteira-abrir`), falta o endpoint (specs `E*` da Esteira). Enquanto isso, os repositórios da própria Esteira usam `ESTEIRA_FALLBACK=true`.
 2. **report-api / `esteira-gate` / `esteira-resultado`**: o gate já gera `consolidated.json`; falta o envio das Análises à Esteira (ADR-0008).
 3. **Primeiro teste ponta a ponta no GitLab real**: o build (BuildKit no runner `k8s-build`), o digest, o commit no repo de deploy e a espera do Argo foram provados numa pipeline de teste do `esteira-api`. O encadeamento completo do template (trigger, ref `fluxo/<id>`, dotenv entre jobs, `id_token`, variáveis com escopo de ambiente, pipeline por Destino) ainda não rodou no gitlab.com com esta versão.
-4. **ZAP e smoke contra o cluster**: o runner geral só sai para a internet na 443 (sem as redes privadas) e a NetworkPolicy do `app-esteira-qa` bloqueia a entrada vinda do namespace do runner. Falta uma regra de saída (runner) e de entrada (app) por destino antes de o smoke e o ZAP funcionarem no qa.
-5. **Digest do ZAP** (`ZAP_IMAGE`): pinar ao publicar a v1.0.0.
+4. **Scan autenticado do ZAP**: sem login, o scan de API só vê o que responde sem sessão (quase tudo dá 401).
+5. **Smoke e ZAP no `production`**: o `promocao` faz smoke; DAST passivo ficou fora.
 6. **Jobs como UID 1000**: build, testes, Trivy, Opengrep, Checkov, BetterLeaks, gate e ZAP agora rodam sem root, com seccomp padrão, `drop ALL` e rede só na 443. Os que só trocaram `apk add` por uma imagem com as ferramentas estão validados; os demais ainda precisam rodar no runner real para confirmar que não dependem de root.
 7. **`promocao`, `rollback`, flags, rótulo e preview**: ver [Fora desta versão](#fora-desta-versão).

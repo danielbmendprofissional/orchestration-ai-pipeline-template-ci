@@ -129,6 +129,14 @@
               ;;
             *) Erro "fluxo só começa em qa (ou em production com Atalho); recebido: $ENV_NAME" ;;
           esac
+          # Só publica commit cujo CI da main passou: a main grava um pacote com o SHA (job registrar-ci-aprovado).
+          HTTP=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -H "JOB-TOKEN: $CI_JOB_TOKEN" \
+            "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/ci-aprovado/$FLUXO_SHA/ok" || echo 000)
+          case "$HTTP" in
+            200|302) echo "[INFO] CI da main aprovado para $FLUXO_SHA" ;;
+            404) Erro "o CI da main não passou (ou ainda não terminou) para $FLUXO_SHA: sem isso nada é publicado" ;;
+            *) Erro "não consegui conferir o CI da main de $FLUXO_SHA (HTTP $HTTP)" ;;
+          esac
           TAG="$FLUXO_SHA"
           ;;
         promocao)

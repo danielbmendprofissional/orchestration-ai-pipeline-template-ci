@@ -51,6 +51,8 @@ Só existem `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch.** O Art
 
 ## DAST
 
+Opcional: roda só com `DAST_ENABLED: "true"`.
+
 | Onde | `ZAP_MODE` | Efeito |
 |---|---|---|
 | `qa` | `active` | `zap-full-scan`. Bloqueia crítica e alta, salvo Exceção |

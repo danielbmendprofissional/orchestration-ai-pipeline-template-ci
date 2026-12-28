@@ -27,7 +27,6 @@ include:
       - /security/checkov.yml
       - /security/betterleaks.yml
       - /security/gate.yml
-      - /security/zap.yml
       - /deploy/kubernetes.yml
       - /deploy/destinos.yml
       - /verify/smoke-test.yml
@@ -216,6 +215,8 @@ deploy:
     FWD_PIPELINE_ENV: $PIPELINE_ENV
     FWD_PIPELINE_TAG: $PIPELINE_TAG
     FWD_FLAGS_ESTADO: $FLAGS_ESTADO
+    FWD_ZAP_MODE: $ZAP_MODE
+    FWD_SKIP_SECURITY: $SKIP_SECURITY
     FWD_IMAGE_REFS: $IMAGE_REFS
 
 # ============================================================
@@ -223,26 +224,32 @@ deploy:
 # ============================================================
 # Smoke do deploy roda no pipeline por Destino (um por Destino), gerado por deploy/destinos.yml.
 
-# ZAP roda uma vez, contra o APP_URL do 1º Destino (dotenv do gerar-deploy).
-# Espera o deploy de todos os Destinos.
-dast-zap:
-  extends: .zap-scan
-  needs:
-    - job: deploy
-      optional: true
-    - job: gerar-deploy
-      artifacts: true
-      optional: true
-  rules:
-    - !reference [.rules-dast, rules]
+# ZAP: também no pipeline por Destino, onde a URL do ambiente existe (deploy/destinos.yml).
 
-dast-gate:
-  extends: .dast-gate
-  needs:
-    - job: dast-zap
-      artifacts: true
-    - job: gerar-deploy
-      artifacts: true
-      optional: true
+# ============================================================
+# = MARCA DE CI APROVADO (main)
+# ============================================================
+# Último estágio: só roda se build, testes, scans e gate passaram. O `fluxo` procura este pacote
+# (common/controlar-pipeline.yml) antes de publicar o commit.
+registrar-ci-aprovado:
+  stage: deploy
+  image:
+    name: alpine/k8s:1.37.1
+    entrypoint: [""]
+  tags:
+    - $RUNNER_TAG
+  variables:
+    GIT_STRATEGY: none
+    HOME: /tmp
+  script:
+    - |
+      set -eu
+      echo "$CI_COMMIT_SHA pipeline $CI_PIPELINE_ID" > /tmp/ok
+      curl -fsS -H "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file /tmp/ok \
+        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/ci-aprovado/$CI_COMMIT_SHA/ok"
+      echo
+      echo "[INFO] CI aprovado registrado para $CI_COMMIT_SHA"
   rules:
-    - !reference [.rules-dast, rules]
+    - if: '$SKIP_SECURITY == "true"'
+      when: never
+    - if: '$PIPELINE_PROCESS == "main"'

@@ -110,11 +110,3 @@
       when: on_success
     - when: never
 
-# DAST: ativo no qa (fluxo). Nenhum no review.
-.rules-dast:
-  rules:
-    - if: '$SKIP_DEPLOY == "true" || $SKIP_SECURITY == "true"'
-      when: never
-    - if: '$DEPLOY_KIND == "kubernetes" && $ZAP_MODE =~ /^(active|passive)$/'
-      when: on_success
-    - when: never

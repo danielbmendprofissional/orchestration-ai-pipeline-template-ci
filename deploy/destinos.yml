@@ -75,6 +75,8 @@
           file:
             - /deploy/kubernetes.yml
             - /verify/smoke-test.yml
+            - /security/gate.yml
+            - /security/zap.yml
 
       default:
         retry:
@@ -103,6 +105,8 @@
         PIPELINE_TAG: $FWD_PIPELINE_TAG
         FLAGS_ESTADO: $FWD_FLAGS_ESTADO
         IMAGE_REFS: $FWD_IMAGE_REFS
+        ZAP_MODE: $FWD_ZAP_MODE
+        SKIP_SECURITY: $FWD_SKIP_SECURITY
       YAML
 
       if [ "$QTD" -eq 0 ]; then
@@ -122,6 +126,7 @@
       fi
 
       PREV=""
+      PRIMEIRO=""
       for NOME in $(printf '%s' "$LISTA" | jq -r '.[].nome'); do
         for K in $(printf '%s' "$LISTA" | jq -r --arg n "$NOME" --arg p "$PERMITIDAS" \
             '.[] | select(.nome == $n) | (.configuracao // {}) | keys[] | select(. as $k | ($p | split(" ") | index($k)) == null)'); do
@@ -153,9 +158,31 @@
         } >> "$OUT"
         echo "[INFO] Destino '$NOME': deploy-$NOME → smoke-$NOME${PREV:+ (depois de smoke-$PREV)}"
         PREV="$NOME"
+        [ -n "$PRIMEIRO" ] || PRIMEIRO="$NOME"
       done
 
-      # DAST (ZAP) roda uma vez, contra o 1º Destino
+      # DAST (ZAP) uma vez, contra o 1º Destino (a URL vem do deploy dele), depois do smoke do último
+      case "${DAST_ENABLED:-false}:${SKIP_SECURITY:-false}:${ZAP_MODE:-none}:$QTD" in
+        false:*|*:true:*|*:none:*|*:0) ;;
+        *)
+          {
+            echo ""
+            echo "dast-zap:"
+            echo "  extends: .zap-scan"
+            echo "  needs:"
+            echo "    - deploy-$PRIMEIRO"
+            echo "    - job: smoke-$PREV"
+            echo "      artifacts: false"
+            echo ""
+            echo "dast-gate:"
+            echo "  extends: .dast-gate"
+            echo "  needs:"
+            echo "    - deploy-$PRIMEIRO"
+            echo "    - dast-zap"
+          } >> "$OUT"
+          echo "[INFO] DAST $ZAP_MODE depois de smoke-$PREV" ;;
+      esac
+
       echo "DESTINOS_QTD=$QTD" > "$ENV_OUT"
       URL=$(printf '%s' "$LISTA" | jq -r '.[0].configuracao.APP_URL // empty')
       [ -z "$URL" ] || echo "APP_URL=$URL" >> "$ENV_OUT"

@@ -81,6 +81,26 @@ saiu c6e 1 && passa "destinos.json ausente" || falha "destinos.json ausente"
 roda c6f '[{"nome":"a","ordem":1,"configuracao":{"APP_URL":"x\ny: injetado"}}]'
 saiu c6f 1 && passa "quebra de linha no valor (injeção no dotenv/YAML)" || falha "quebra de linha no valor (injeção no dotenv/YAML)"
 
+echo "[caso 7] DAST no pipeline gerado, contra o 1º Destino, depois do smoke do último"
+tem c1 'dast-zap' deploy-destinos.yml && falha "sem ZAP_MODE não há DAST" || passa "sem ZAP_MODE não há DAST"
+export ZAP_MODE=active
+roda c7d '[{"nome":"a","ordem":1}]'
+tem c7d 'dast-zap' deploy-destinos.yml && falha "DAST desligado por padrão" || passa "DAST desligado por padrão"
+export DAST_ENABLED=true
+roda c7 '[{"nome":"a","ordem":1},{"nome":"b","ordem":2}]'
+Y="$TMP/c7/deploy-destinos.yml"
+yq e '.' "$Y" > /dev/null 2>&1 && passa "YAML válido" || falha "YAML válido"
+[ "$(yq e '.dast-zap.needs[0]' "$Y")" = "deploy-a" ] && passa "URL vem do deploy do 1º" || falha "URL vem do deploy do 1º"
+[ "$(yq e '.dast-zap.needs[1].job' "$Y")" = "smoke-b" ] && passa "espera o smoke do último" || falha "espera o smoke do último"
+[ "$(yq e '.dast-gate.needs[1]' "$Y")" = "dast-zap" ] && passa "gate lê o relatório do ZAP" || falha "gate lê o relatório do ZAP"
+export SKIP_SECURITY=true
+roda c7b '[{"nome":"a","ordem":1}]'
+tem c7b 'dast-zap' deploy-destinos.yml && falha "SKIP_SECURITY tira o DAST" || passa "SKIP_SECURITY tira o DAST"
+unset SKIP_SECURITY
+roda c7c '[]'
+tem c7c 'dast-zap' deploy-destinos.yml && falha "sem Destino não há DAST" || passa "sem Destino não há DAST"
+unset ZAP_MODE DAST_ENABLED
+
 echo
 echo "$((TOTAL - FALHAS))/$TOTAL verificações passaram"
 rm -rf "$TMP"

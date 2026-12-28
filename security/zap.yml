@@ -10,13 +10,13 @@
 #                                                (depois da Liberação) só ALERTA — nunca reverte sozinho
 #     none     review, main, rollback            nenhum DAST
 #
-# Varredura ativa nunca em hml nem em produção. O ZAP roda no runner, FORA do cluster, e só alcança o que a
-# APP_URL (Ingress) aponta: o alcance dele é o alvo (-t), não uma NetworkPolicy (ADR-0025).
+# Varredura ativa nunca em hml nem em produção. O ZAP roda num Pod de job e chega no ambiente
+# pelo Ingress (APP_URL, que vem do deploy). A NetworkPolicy do namespace de build libera só o Ingress.
+# Projeto de API declara OPENAPI_PATH (ex.: /openapi/v1.json): aí o scan é o de API, guiado pelo documento.
 #
 # Roda DEPOIS do deploy, então não impede aquele deploy: deixa a pipeline vermelha
 # (dast-gate), visível antes de alguém aprovar a próxima promoção.
 #
-# APP_URL: variável do GitLab com escopo de ambiente — URL pública do ambiente.
 # ZAP_IMAGE: imagem pública fixada por versão e digest (índice multi-arquitetura, conferido em 2026-11-20). Ao subir a versão, trocar os dois juntos.
 .zap-scan:
   stage: verify
@@ -42,7 +42,11 @@
       mkdir -p /zap/wrk
       echo "[INFO] DAST $ZAP_MODE contra $APP_URL ($PIPELINE_ENV)"
       # -I: alerta não derruba o job — quem decide é o dast-gate
-      if [ "$ZAP_MODE" = "active" ]; then
+      if [ -n "${OPENAPI_PATH:-}" ]; then
+        set -- -t "${APP_URL%/}$OPENAPI_PATH" -f openapi -J zap.json -I
+        [ "$ZAP_MODE" = "active" ] || set -- "$@" -S
+        zap-api-scan.py "$@" || true
+      elif [ "$ZAP_MODE" = "active" ]; then
         zap-full-scan.py -t "$APP_URL" -J zap.json -I || true
       else
         zap-baseline.py -t "$APP_URL" -J zap.json -I || true

@@ -6,7 +6,11 @@
 # (flags desligados) a Esteira só precisa de rollout e health; este mesmo job confirma o health.
 # Não desfaz o deploy: deixa a pipeline vermelha, visível antes da próxima promoção.
 #
-#   APP_URL           escopo de ambiente (mesma do deploy) — checa APP_URL + HEALTH_PATH
+#   APP_URL           vem do deploy (host do Ingress do overlay) — checa APP_URL + HEALTH_PATH
+#   INGRESS_CONNECT_TO  opcional (grupo): host:porta do Ingress visto de dentro do cluster. O curl ignora o DNS
+#                       para nomes *.localhost, então em cluster local precisa disto
+#   INGRESS_CA_CERT     opcional (grupo): certificado público da autoridade local, em base64 (uma linha, aceita
+#                       "Masked and hidden")
 #   HEALTH_PATH       default /healthz (nginx do Angular); API .NET: /health
 #   SMOKE_EXTRA_URLS  escopo de ambiente, opcional — URLs completas a mais, separadas por
 #                     espaço. Monorepo: a API num host próprio, ex: https://api.qa.x.dev/health
@@ -38,13 +42,19 @@
       fi
 
       FAILED=""
+      set --
+      [ -z "${INGRESS_CONNECT_TO:-}" ] || set -- "$@" --connect-to "::$INGRESS_CONNECT_TO"
+      if [ -n "${INGRESS_CA_CERT:-}" ]; then
+        printf '%s' "$INGRESS_CA_CERT" | base64 -d > /tmp/ingress-ca.crt
+        set -- "$@" --cacert /tmp/ingress-ca.crt
+      fi
 
       for URL in $URLS; do
         echo "[INFO] Smoke test: $URL"
         OK=false
         i=1
         while [ "$i" -le "$SMOKE_ATTEMPTS" ]; do
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$URL" || echo "000")
+          STATUS=$(curl "$@" -s -o /dev/null -w "%{http_code}" --max-time 10 "$URL" || echo "000")
           echo "[INFO]   tentativa $i/$SMOKE_ATTEMPTS: HTTP $STATUS"
           if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 300 ]; then
             OK=true

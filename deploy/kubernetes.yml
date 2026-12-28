@@ -38,7 +38,7 @@
 #   ARGOCD_APP          nome da Application do ambiente no Argo (ex: esteira-api-qa)
 #   DEPLOY_OVERLAY_DIR  pasta, no repo de deploy, que tem uma subpasta por ambiente
 #                       (ex: apps/esteira/api/overlays → usa apps/esteira/api/overlays/qa)
-#   APP_URL             URL pública do ambiente (environment url, smoke-test, ZAP)
+#   APP_URL             URL do ambiente. Sem ela, o job usa o host do Ingress do overlay e a passa ao smoke e ao ZAP
 #
 # Variáveis do projeto (defaults):
 #   DEPLOY_REPO         orchestration-ai/ai-pipeline/deploy-apps (manifestos das aplicações)
@@ -187,6 +187,19 @@
       done
       cd - >/dev/null
 
+      # URL do ambiente para o smoke e o ZAP: o host do Ingress do próprio overlay (APP_URL, se definida, vence)
+      if [ -z "${APP_URL:-}" ]; then
+        HOST=$(kustomize build "$OVERLAY" | yq ea '[select(.kind == "Ingress") | .spec.tls[0].hosts[0] // .spec.rules[0].host] | .[0] // ""')
+        [ -z "$HOST" ] || APP_URL="https://$HOST"
+      fi
+      if [ -n "${APP_URL:-}" ]; then
+        echo "APP_URL=$APP_URL" > "$CI_PROJECT_DIR/deploy.env"
+        echo "[INFO] URL do ambiente: $APP_URL"
+      else
+        : > "$CI_PROJECT_DIR/deploy.env"
+        echo "[AVISO] overlay sem Ingress: smoke e ZAP ficam sem URL"
+      fi
+
       # ------------------------------------------------------------
       # 3. Commit e push (o Argo observa esta branch)
       # ------------------------------------------------------------
@@ -251,3 +264,6 @@
       fi
 
       echo "[INFO] $PIPELINE_PROCESS de $ARTEFATO concluído em $PIPELINE_ENV"
+  artifacts:
+    reports:
+      dotenv: deploy.env
