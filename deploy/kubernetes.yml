@@ -13,7 +13,8 @@
 # Flags: o estado completo do ambiente (FLAGS_ESTADO, "B2=true,B3=false") vira <overlay>/features.env,
 # lido pelo configMapGenerator "<app>-features". O kustomize põe o hash do conteúdo no nome do ConfigMap,
 # então mudar um flag troca os Pods, sem kubectl. Os Deployments da base referenciam "<app>-features"
-# (envFrom, optional). O rollback não mexe em flag: flag é do ambiente, não da imagem.
+# (envFrom, optional). O rollback também grava: a Esteira desliga as flags do que voltou no pedido do rollback
+# e devolve o estado completo de produção, que o features.env passa a refletir.
 # A Esteira confere os flags lendo o features.env no repositório de deploy, sem pipeline.
 # A aprovação humana é da Esteira, antes do disparo.
 #
@@ -247,7 +248,6 @@
       # >>> flags
       case "$PIPELINE_PROCESS" in
         flag|liberacao) GRAVA_FLAGS=true ;;
-        rollback) GRAVA_FLAGS=false ;;
         *) if [ -n "${FLAGS_ESTADO:-}" ]; then GRAVA_FLAGS=true; else GRAVA_FLAGS=false; fi ;;
       esac
       if [ "$GRAVA_FLAGS" = "true" ]; then

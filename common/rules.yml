@@ -74,12 +74,15 @@
 
 # ---------------- segurança
 
-# Scans de código: CI de MR e da main. O código do fluxo é o mesmo que a main já escaneou.
+# Scans de código: CI de MR e da main e, nas Aplicações gerenciadas, também no fluxo: o esteira-gate decide pela Política e
+# pelas Exceções com os achados do código, não só os da imagem, e eles aparecem na Entrega.
 .rules-security-code:
   rules:
     - if: '$SKIP_SECURITY == "true"'
       when: never
     - if: '$PIPELINE_PROCESS =~ /^(mr|main)$/'
+      when: on_success
+    - if: '$ENTREGA_ID && $PIPELINE_PROCESS == "fluxo"'
       when: on_success
     - when: never
 

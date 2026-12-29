@@ -98,7 +98,9 @@ flags flag "B2=false,B3=false" || ko "flag troca"
 [ "$(kustomize build $O | grep -oE 'web-features-[a-z0-9]+' | sort -u)" != "$N1" ] && ok "mudou o flag, mudou o nome (Pods trocam)" || ko "mudou o flag, mudou o nome"
 [ "$(yq '[.configMapGenerator[] | select(.name == "web-features")] | length' $O/kustomization.yaml)" = 1 ] && ok "gerador não duplica" || ko "gerador não duplica"
 cp $O/features.env antes.env
-flags rollback "B2=true" && cmp -s antes.env $O/features.env && ok "rollback não mexe em flag" || ko "rollback não mexe em flag"
+flags rollback "" && cmp -s antes.env $O/features.env && ok "rollback sem flags não mexe no arquivo" || ko "rollback sem flags não mexe no arquivo"
+flags rollback "B2=true,B3=false" || ko "rollback grava"
+tem "rollback grava o estado devolvido pela Esteira" 'Features__B2=true' $O/features.env
 flags flag "B2=sim" && ko "valor inválido é recusado" || ok "valor inválido é recusado"
 flags liberacao "B2=true; rm -rf /=true" && ko "código inválido é recusado" || ok "código inválido é recusado"
 

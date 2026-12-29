@@ -231,7 +231,7 @@ erros += cenario("ci-execucao.yml", "filho · mr registra o conteúdo", {**COMUM
                  ["security-gate", "registrar-ci-aprovado"], ["deploy"])
 GERENCIADA = {**COMUM, "ENTREGA_ID": "e", "FLUXO_ID": "f", "BUILD_DOTNET": "false", "BUILD_ANGULAR": "true"}
 erros += cenario("ci-execucao.yml", "filho · fluxo gerenciado", {**GERENCIADA, "PIPELINE_PROCESS": "fluxo", "PIPELINE_ENV": "qa"},
-                 ["security-trivy-image", "security-gate", "esteira-gate", "deploy"], [])
+                 ["security-opengrep", "security-trivy-fs", "security-betterleaks", "security-checkov", "security-trivy-image", "security-gate", "esteira-gate", "deploy"], [])
 erros += cenario("ci-execucao.yml", "filho · promoção gerenciada", {**GERENCIADA, "PIPELINE_PROCESS": "promocao", "PIPELINE_ENV": "production"},
                  ["security-trivy-image", "security-gate", "esteira-gate", "deploy"], ["build-image", "build-angular"])
 erros += cenario("ci-execucao.yml", "filho · promoção em fallback", {**COMUM, "PIPELINE_PROCESS": "promocao", "PIPELINE_ENV": "production"},
