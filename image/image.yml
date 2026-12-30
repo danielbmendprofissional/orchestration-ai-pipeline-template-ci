@@ -4,6 +4,9 @@
 # Artefato único: a imagem oficial nasce UMA vez, no processo `fluxo`, identificada pelo
 # SHA do commit (tag = SHA completo de 40 caracteres) e é imutável. O mesmo Artefato (por
 # digest) percorre qa, hml e produção. O merge na `main` NUNCA gera Artefato oficial.
+# Se o registry já tem a imagem daquele SHA (reexecução, segundo `fluxo` do mesmo commit), ela
+# não é construída de novo: o job devolve o mesmo digest. Os scans rodam do mesmo jeito.
+# Proteja no registry as tags de 40 hex (push só Maintainer): o job confia no que está lá.
 #
 # O build é feito pelo BuildKit rootless (moby/buildkit:*-rootless, `buildctl-daemonless.sh`),
 # sem Docker e sem privileged. O job roda no runner de build (tag $BUILD_RUNNER_TAG, `k8s-build`),
@@ -78,6 +81,31 @@
       AUTH=$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_JOB_TOKEN" | base64 | tr -d '\n')
       printf '{"auths":{"%s":{"auth":"%s"}}}' "$CI_REGISTRY" "$AUTH" > "$DOCKER_CONFIG/config.json"
       unset AUTH
+
+      # >>> registro
+      # Digest de repo:tag no registry. Saída vazia = a imagem não existe (constrói). Qualquer outra
+      # resposta derruba o job: na dúvida não se sobrescreve um Artefato.
+      DigestPublicado() { # repo tag
+        caminho="${1#"$CI_REGISTRY"/}"
+        basico=$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_JOB_TOKEN" | base64 | tr -d '\n')
+        token=$(wget -q -O - --header "Authorization: Basic $basico" \
+          "$CI_SERVER_URL/jwt/auth?service=container_registry&scope=repository:$caminho:pull" \
+          | sed -n 's/.*"token": *"\([^"]*\)".*/\1/p')
+        [ -n "$token" ] || { echo "[ERRO] sem token de leitura do registry para $caminho" >&2; return 1; }
+        resposta=$(wget -S --spider --header "Authorization: Bearer $token" \
+          --header "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" \
+          "${REGISTRY_ESQUEMA:-https}://$CI_REGISTRY/v2/$caminho/manifests/$2" 2>&1) || true
+        status=$(printf '%s\n' "$resposta" | sed -n 's/^ *HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p' | tail -n 1)
+        case "$status" in
+          404) return 0 ;;
+          200)
+            achado=$(printf '%s\n' "$resposta" | tr -d '\r' | sed -n 's/^ *[Dd]ocker-[Cc]ontent-[Dd]igest: *\(sha256:[a-f0-9]\{64\}\).*/\1/p' | tail -n 1)
+            [ -n "$achado" ] || { echo "[ERRO] o registry não informou o digest de $1:$2" >&2; return 1; }
+            printf '%s\n' "$achado" ;;
+          *) echo "[ERRO] não consegui consultar $1:$2 no registry (HTTP ${status:-sem resposta})" >&2; return 1 ;;
+        esac
+      }
+      # <<< registro
 
       # ------------------------------------------------------------
       # Lista de imagens deste projeto
@@ -194,6 +222,16 @@
         repo="$CI_REGISTRY_IMAGE/$name"
         echo "--------------------------------------"
         echo "[INFO] $name → $repo"
+
+        # O Artefato oficial nasce uma vez por SHA. A prévia é descartável e sempre constrói.
+        if [ "$MODE" = build ]; then
+          digest=$(DigestPublicado "$repo" "$PIPELINE_TAG")
+          if [ -n "$digest" ]; then
+            echo "[INFO] Já existe, não constrói de novo: $repo@$digest"
+            REFS="${REFS:+$REFS,}$name=$repo@$digest"
+            continue
+          fi
+        fi
 
         if [ ! -d "publish/$name" ]; then
           echo "[ERRO] publish/$name ausente — o artifact do build não chegou (confira o needs do job)"

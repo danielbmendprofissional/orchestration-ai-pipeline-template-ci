@@ -46,3 +46,13 @@ Troque, publique a tag e rode um projeto consumidor: regra nova pode reprovar o 
 - `NOME: $NOME` em job de trigger é referência circular. O pai passa `CTL_<nome>` e o deploy por Destino, `FWD_<nome>`.
 - O `apt` usa a porta 80, bloqueada no runner: a imagem do opengrep parte de uma base que já traz o necessário.
 - Os jobs rodam como UID 1000: nada de `apk add`, e ferramenta que grava no `HOME` precisa de `HOME: /tmp`.
+
+## Uma imagem por commit
+
+O `build-image` consulta o registry antes de construir. Se já existe `<imagem>:<SHA>`, devolve o mesmo digest e não
+constrói: vale para Reexecutar, para um segundo `fluxo` do mesmo commit e para a publicação pelo GitLab. Se o registry
+não responder com clareza, o job falha em vez de sobrescrever. Os scans rodam do mesmo jeito.
+
+Como o job confia no que está no registry, cada projeto precisa da
+[regra de tag protegida](https://docs.gitlab.com/user/packages/container_registry/protected_container_tags/)
+`^[0-9a-f]{40}$`, com push e delete só de Maintainer (o bot que publica já é).

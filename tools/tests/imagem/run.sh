@@ -48,4 +48,25 @@ printf '#@section csp-extra-connect-src\nhttps://x.example; evil\n#@end\n' > ngi
 gera web angular web.Dockerfile && ko "CSP com ';' é recusada" || ok "CSP com ';' é recusada"
 echo 'server_tokens on;' > nginx/ajustes.conf
 gera web angular web.Dockerfile && ko "ajuste sem marcador é recusado" || ok "ajuste sem marcador é recusado"
+
+# Artefato já publicado não é reconstruído: a consulta ao registry
+tr -d '\r' < "$RAIZ/image/image.yml" | sed -n '/# >>> registro$/,/# <<< registro$/p' | sed '1d;$d' | sed 's/^      //' > registro.sh
+[ -s registro.sh ] || { echo "[ERRO] trecho do registry não encontrado"; exit 1; }
+D="sha256:$(printf '%064d' 0 | tr 0 a)"
+consulta() { # resposta-do-manifesto
+  env R="$1" D="$D" CI_REGISTRY=reg.x CI_REGISTRY_USER=u CI_JOB_TOKEN=t CI_SERVER_URL=https://gl.x sh -c 'set -eu
+    wget() { case "$*" in
+      */jwt/auth*) [ "$R" = semtoken ] && echo "{}" || echo "{\"token\":\"abc\"}" ;;
+      *) case "$R" in
+        200) printf "  HTTP/1.1 200 OK\n  Docker-Content-Digest: %s\r\n" "$D" >&2 ;;
+        semdigest) echo "  HTTP/1.1 200 OK" >&2 ;;
+        *) echo "  HTTP/1.1 $R x" >&2; return 1 ;;
+      esac ;;
+    esac; }
+    . "$0"; DigestPublicado reg.x/g/p/api abc' "$TMP/registro.sh" > saida.txt 2> log.txt
+}
+if consulta 200 && [ "$(cat saida.txt)" = "$D" ]; then ok "imagem publicada devolve o digest"; else ko "imagem publicada devolve o digest"; fi
+if consulta 404 && [ ! -s saida.txt ]; then ok "sem imagem, constrói"; else ko "sem imagem, constrói"; fi
+for r in 401 500 semdigest semtoken; do consulta "$r" && ko "resposta $r derruba o job" || ok "resposta $r derruba o job"; done
+
 [ "$FALHAS" -eq 0 ] || exit 1
