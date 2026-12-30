@@ -5,7 +5,9 @@
 # opengrep, checkov, betterleaks), normaliza a severidade num lugar só e decide:
 #
 #   mr           achado >= SECURITY_FAIL_ON vira AVISO (job laranja, pipeline segue): o review só avisa
-#   main         achado >= SECURITY_FAIL_ON BLOQUEIA (pipeline vermelha: a Esteira não abre Entrega sobre main vermelha)
+#   main         aplicação gerenciada pela Esteira: só AVISA (job laranja). Quem barra é a Política dela, dentro da
+#                Entrega, onde a pessoa pode pedir Exceção; main vermelha não abriria Entrega nenhuma.
+#                ESTEIRA_FALLBACK=true (fora da Esteira): BLOQUEIA
 #   fluxo/promocao  achado >= SECURITY_FAIL_ON em qa, hml e produção BLOQUEIA o deploy, salvo Exceção
 #                   aprovada na Esteira (o Atalho NÃO pula esse gate)
 #   rollback     não passa por aqui: é rota de emergência
@@ -42,8 +44,12 @@
       if [ -f "$SECURITY_IGNORE_FILE" ]; then
         set -- "$@" --ignore-file "$SECURITY_IGNORE_FILE"
       fi
+      # >>> modo
       if [ "$PIPELINE_PROCESS" = "mr" ]; then
         echo "[INFO] CI de MR — gate em modo aviso (não bloqueia)"
+        set -- "$@" --warn-only
+      elif [ "$PIPELINE_PROCESS" = "main" ] && [ "${ESTEIRA_FALLBACK:-false}" != "true" ]; then
+        echo "[INFO] CI da main de aplicação gerenciada — gate em modo aviso: quem barra é a Política da Esteira, na Entrega"
         set -- "$@" --warn-only
       elif [ -n "${ENTREGA_ID:-}" ] && { [ "$PIPELINE_PROCESS" = "fluxo" ] || [ "$PIPELINE_PROCESS" = "promocao" ]; }; then
         # Aplicação gerenciada: aqui só consolida. Quem bloqueia é o esteira-gate, com TODOS os achados
@@ -51,6 +57,7 @@
         set -- --input . --output security-report --export json,pdf --warn-only \
           --fail-on "$SECURITY_FAIL_ON" --target "$CI_PROJECT_PATH@$PIPELINE_TAG ($PIPELINE_ENV)"
       fi
+      # <<< modo
       security-scanner aggregate "$@"
       # só chega aqui com o gate limpo (reprovado sai antes): é o que o registrar-ci-aprovado confere no MR
       : > security-report/aprovado

@@ -97,7 +97,7 @@
       when: on_success
     - when: never
 
-# Gate: mr (só avisa), main e fluxo (bloqueia, salvo Exceção na Esteira).
+# Gate: mr (só avisa); main (avisa nas gerenciadas, bloqueia no fallback); fluxo (bloqueia, salvo Exceção na Esteira).
 .rules-security-gate:
   rules:
     - if: '$SKIP_SECURITY == "true"'
