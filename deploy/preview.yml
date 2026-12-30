@@ -16,7 +16,7 @@
 #   PREVIEW_DOMAIN         domínio base (default preview.localhost): <domínio>-<app>-<fatia>.<PREVIEW_DOMAIN>
 #   PREVIEW_MAX            previews ao mesmo tempo, somando todas as apps (default 5; a plataforma
 #                          também limita com ResourceQuota)
-#   PREVIEW_TTL_DIAS       validade (default 7)
+#   PREVIEW_TTL_DIAS       validade (default 7, até 365). Rodar o preview de novo com outro valor prorroga
 .preview-deploy:
   stage: deploy
   image:
@@ -48,6 +48,9 @@
     - !reference [.deploy-lib, script]
     - |
       set -eu
+
+      printf '%s' "$PREVIEW_TTL_DIAS" | grep -Eq '^[0-9]{1,3}$' && [ "$PREVIEW_TTL_DIAS" -ge 1 ] && [ "$PREVIEW_TTL_DIAS" -le 365 ] \
+        || Erro "PREVIEW_TTL_DIAS vai de 1 a 365: $PREVIEW_TTL_DIAS"
 
       DOMINIO="${CI_PROJECT_NAMESPACE##*/}"
       APP="${APP_NAME:-${CI_PROJECT_NAME#"$DOMINIO"-}}"
