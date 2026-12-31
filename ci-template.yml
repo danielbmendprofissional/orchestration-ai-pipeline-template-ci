@@ -58,8 +58,9 @@ variables:
     description: "fluxo = build e deploy no qa | promocao = qa para production (PIPELINE_VERSION=1.2.0 dá a versão ao que foi promovido) | rollback = volta a anterior | flag = informe FEATURE_FLAGS | preview = informe PREVIEW_FATIA (para o qa no rollback, PIPELINE_ENV=qa)"
 
 workflow:
-  # O push (main e branches) só roda CI; quem publica é o disparo, e o nome diz o processo.
-  name: 'Pipeline — $PIPELINE_TITULO $CI_COMMIT_BRANCH$CI_COMMIT_TAG'
+  # O push (main e branches) só roda CI; quem publica é o disparo. O bot manda PIPELINE_TITULO (o que faz e as Fatias),
+  # que vence o padrão das regras; sem ele o nome é o processo. A tag fluxo/<id> não entra no nome.
+  name: 'Pipeline — $PIPELINE_TITULO $PIPELINE_REF'
   rules:
     # Tag nunca dispara pipeline por push (o bot cria fluxo/<id> e X.Y.Z; quem manda é o trigger).
     - if: '$CI_COMMIT_TAG && $CI_PIPELINE_SOURCE == "push"'
@@ -77,10 +78,12 @@ workflow:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       variables:
         PIPELINE_TITULO: "CI"
+        PIPELINE_REF: "$CI_COMMIT_BRANCH"
       when: always
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(feature|hotfix)\//'
       variables:
         PIPELINE_TITULO: "CI"
+        PIPELINE_REF: "$CI_COMMIT_BRANCH"
       when: always
     - when: never
 
