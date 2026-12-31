@@ -116,9 +116,11 @@ recusa() { d="$1"; shift; if controle "$@"; then ko "$d"; else ok "$d"; fi; }
 aceita "flag com o estado" PIPELINE_PROCESS=flag FEATURE_FLAGS=B2=true
 tem "flag leva o estado" 'FLAGS_ESTADO=B2=true' c/context.env
 recusa "flag sem FEATURE_FLAGS não apaga tudo" PIPELINE_PROCESS=flag
-aceita "liberação" PIPELINE_PROCESS=liberacao FEATURE_FLAGS=B2=true
+aceita "liberação" PIPELINE_PROCESS=liberacao FEATURE_FLAGS=B2=true DAST_SCAN=superficial
 tem "liberação é em production" 'PIPELINE_ENV=production' c/context.env
 tem "liberação tem DAST passivo" 'ZAP_MODE=passive' c/context.env
+aceita "liberação sem escolha de scan" PIPELINE_PROCESS=liberacao FEATURE_FLAGS=B2=true
+tem "sem escolha não há DAST" 'ZAP_MODE=none' c/context.env
 aceita "rótulo" PIPELINE_PROCESS=rotulo PIPELINE_VERSION=1.2.0
 aceita "promoção com versão" PIPELINE_PROCESS=promocao PIPELINE_VERSION=1.2.0
 recusa "promoção com versão inválida" PIPELINE_PROCESS=promocao PIPELINE_VERSION=1.2
