@@ -156,7 +156,7 @@ Substituir `hardening-uri`/`hardening-locations`/`security-headers` remove as pr
 | `DEPLOY_OVERLAY_DIR` | Pasta, no repo de deploy, com uma subpasta por ambiente (ex: `apps/esteira/api/overlays` → o deploy de `qa` mexe em `apps/esteira/api/overlays/qa`) |
 | `APP_URL` | Opcional. Sem ela, o deploy usa o host do Ingress do overlay e o passa ao smoke e ao ZAP |
 | `DAST_ENABLED` | `"true"` liga o ZAP no qa (padrão `"false"`: o scan ativo é demorado) |
-| `OPENAPI_PATH` | Projeto de API (ex: `/openapi/v1.json`): o ZAP faz o scan de API guiado pelo documento |
+| `OPENAPI_PATH` | Projeto de API (ex: `/openapi/v1.json`): no qa o ZAP faz o scan de API guiado pelo documento. O passivo (produção) não o usa |
 | `INGRESS_CONNECT_TO` | Grupo, só em cluster local: `traefik.kube-system.svc:443`. O `curl` do smoke e o do `esteira-abrir` conectam aí |
 | `INGRESS_CA_CERT` | Grupo, só com autoridade local: certificado público da CA em base64 (Variable, Masked and hidden) |
 | `INGRESS_PORTA_PUBLICA` | Grupo, só quando o Ingress é aberto de fora por outra porta (aqui, `8444`). Muda só o link do ambiente no GitLab; smoke e ZAP seguem pela `APP_URL` |
