@@ -35,5 +35,10 @@ caso "sem achado é aprovado" '.[3].veredito == "aprovado" and (.[3].achados | l
 caso "trecho segue para a Esteira" '.[1].achados[0].trecho == "RUN x"'
 caso "sem trecho, sem campo" '.[0].achados[0] | has("trecho") | not'
 caso "escopo e tipo do contrato" 'all(.[]; .escopo == "artefato" and .tipo == "ferramenta")'
+# o resultado do DAST tem que ler o relatório onde o dast-gate grava
+SAIDA=$(sed -n 's/.*--output \([a-z-]*\) .*/\1/p' "$RAIZ/security/zap.yml" | head -1)
+LIDOS=$(tr -d '\r' < "$RAIZ/common/esteira.yml" | sed -n '/^\.esteira-resultado-dast:/,$p' | grep -o '[a-z-]*/consolidated\.json' | sort -u)
+if [ -n "$SAIDA" ] && [ "$LIDOS" = "$SAIDA/consolidated.json" ]; then OK=$((OK+1)); echo "  ok   resultado do DAST lê o relatório do dast-gate"
+else FALHAS=$((FALHAS+1)); echo "  FALHOU resultado do DAST lê '$LIDOS' e o dast-gate grava em '$SAIDA'"; fi
 echo "$OK ok, $FALHAS falhas"
 [ "$FALHAS" -eq 0 ]

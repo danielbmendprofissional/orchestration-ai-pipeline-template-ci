@@ -104,7 +104,7 @@
     - !reference [.esteira-lib, script]
     - |
       set -eu
-      [ -f security-report/consolidated.json ] || { echo "[ERRO] sem relatório do DAST"; exit 1; }
-      AnalisesDoRelatorio security-report/consolidated.json \
+      [ -f dast-report/consolidated.json ] || { echo "[ERRO] sem relatório do DAST"; exit 1; }
+      AnalisesDoRelatorio dast-report/consolidated.json \
         | jq -c --arg destino "$DESTINO" 'map(. + {escopo: "deploy", destino: $destino})' > /tmp/analises.json
       EnviarParaEsteira resultado /tmp/analises.json
