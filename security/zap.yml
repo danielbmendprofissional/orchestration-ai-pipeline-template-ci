@@ -18,6 +18,15 @@
 # Roda DEPOIS do deploy, então não impede aquele deploy: deixa a pipeline vermelha
 # (dast-gate), visível antes de alguém aprovar a próxima promoção.
 #
+# Login (opcional, só no scan ativo): para aplicação em que quase tudo exige sessão. Com ZAP_LOGIN_PATH, ZAP_USER e
+# ZAP_PASSWORD, o ZAP entra pela tela de login num navegador, guarda o cookie de sessão e entra de novo quando ela vence.
+#   ZAP_LOGIN_PATH           caminho que leva à tela de login (ex.: /api/v1/auth/login)
+#   ZAP_SESSION_CHECK_PATH   caminho que responde 401 sem sessão e 200 com ela (ex.: /api/v1/usuarios/me)
+#   ZAP_SESSION_COOKIE       nome do cookie de sessão
+#   ZAP_APP_URL              endereço do login, quando não é o APP_URL (tela e API em endereços diferentes)
+#   ZAP_USER, ZAP_PASSWORD   variáveis do projeto no GitLab (senha mascarada), de um usuário só para o scan e sem papel
+# O scan ativo escreve na aplicação com o que o usuário puder fazer: nunca dar papel a ele.
+#
 # ZAP_IMAGE: imagem pública fixada por versão e digest (índice multi-arquitetura, conferido em 2026-11-20). Ao subir a versão, trocar os dois juntos.
 .zap-scan:
   stage: verify
@@ -43,7 +52,88 @@
       mkdir -p /zap/wrk
       echo "[INFO] DAST $ZAP_MODE contra $APP_URL ($PIPELINE_ENV)"
       # -I: alerta não derruba o job — quem decide é o dast-gate
-      if [ -n "${OPENAPI_PATH:-}" ] && [ "$ZAP_MODE" = "active" ]; then
+      if [ "$ZAP_MODE" = "active" ] && [ -n "${ZAP_LOGIN_PATH:-}" ] && [ -n "${ZAP_USER:-}" ] && [ -n "${ZAP_PASSWORD:-}" ]; then
+        : "${ZAP_SESSION_CHECK_PATH:?informe ZAP_SESSION_CHECK_PATH}" "${ZAP_SESSION_COOKIE:?informe ZAP_SESSION_COOKIE}"
+        ALVO="${ZAP_APP_URL:-$APP_URL}"; ALVO="${ALVO%/}"
+        echo "[INFO] DAST com login em $ALVO$ZAP_LOGIN_PATH"
+        # ${ZAP_USER} e ${ZAP_PASSWORD} ficam literais no plano: quem os lê é o ZAP, e a senha não vai para arquivo
+        cat > /zap/wrk/plano.yaml <<PLANO
+      env:
+        contexts:
+          - name: alvo
+            urls: ["$ALVO"]
+            includePaths: ["$ALVO.*"]
+            excludePaths: [".*/logout.*"]
+            authentication:
+              method: browser
+              parameters:
+                loginPageUrl: "$ALVO$ZAP_LOGIN_PATH"
+                loginPageWait: 5
+                browserId: firefox-headless
+              verification:
+                method: poll
+                loggedOutRegex: "HTTP/[0-9.]+ 401"
+                pollFrequency: 60
+                pollUnits: seconds
+                pollUrl: "$ALVO$ZAP_SESSION_CHECK_PATH"
+            sessionManagement:
+              method: headers
+              parameters:
+                Cookie: "$ZAP_SESSION_COOKIE={%cookie:$ZAP_SESSION_COOKIE%}"
+            users:
+              - name: scan
+                credentials:
+                  username: "\${ZAP_USER}"
+                  password: "\${ZAP_PASSWORD}"
+        parameters:
+          failOnError: true
+          progressToStdout: true
+      jobs:
+        # sem entrar, o scan só veria 401: a primeira chamada tem de responder 200
+        - type: requestor
+          parameters:
+            user: scan
+          requests:
+            - url: "$ALVO$ZAP_SESSION_CHECK_PATH"
+              responseCode: 200
+      PLANO
+        if [ -n "${OPENAPI_PATH:-}" ]; then
+          cat >> /zap/wrk/plano.yaml <<PLANO
+        - type: openapi
+          parameters:
+            context: alvo
+            user: scan
+            apiUrl: "${APP_URL%/}$OPENAPI_PATH"
+            targetUrl: "$ALVO"
+      PLANO
+        else
+          cat >> /zap/wrk/plano.yaml <<PLANO
+        - type: spiderAjax
+          parameters:
+            context: alvo
+            user: scan
+      PLANO
+        fi
+        cat >> /zap/wrk/plano.yaml <<PLANO
+        - type: passiveScan-wait
+        - type: activeScan
+          parameters:
+            context: alvo
+            user: scan
+            maxScanDurationInMins: ${ZAP_MAX_MINUTES:-15}
+        - type: report
+          parameters:
+            template: traditional-json
+            reportDir: /zap/wrk
+            reportFile: zap.json
+      PLANO
+        zap.sh -cmd -autorun /zap/wrk/plano.yaml > /zap/wrk/zap.log 2>&1 || true
+        cat /zap/wrk/zap.log
+        if grep -q "Difference in response code" /zap/wrk/zap.log; then
+          echo "[ERRO] O ZAP não entrou na aplicação: confira usuário, senha e as variáveis ZAP_*"
+          exit 1
+        fi
+      elif [ -n "${OPENAPI_PATH:-}" ] && [ "$ZAP_MODE" = "active" ]; then
         zap-api-scan.py -t "${APP_URL%/}$OPENAPI_PATH" -f openapi -J zap.json -I || true
       elif [ "$ZAP_MODE" = "active" ]; then
         # -j: Ajax spider, que usa um navegador; o spider tradicional quase não navega numa SPA

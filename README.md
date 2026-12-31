@@ -159,6 +159,8 @@ Substituir `hardening-uri`/`hardening-locations`/`security-headers` remove as pr
 | `OPENAPI_PATH` | Projeto de API (ex: `/openapi/v1.json`): no qa o ZAP faz o scan de API guiado pelo documento. O passivo (produção) não o usa |
 | `INGRESS_CONNECT_TO` | Grupo, só em cluster local: `traefik.kube-system.svc:443`. O `curl` do smoke e o do `esteira-abrir` conectam aí |
 | `INGRESS_CA_CERT` | Grupo, só com autoridade local: certificado público da CA em base64 (Variable, Masked and hidden) |
+| `ZAP_LOGIN_PATH`, `ZAP_SESSION_CHECK_PATH`, `ZAP_SESSION_COOKIE` | Scan ativo com login: caminho que leva à tela de login, caminho que responde 401 sem sessão e nome do cookie. `ZAP_APP_URL` quando o login é em outro endereço |
+| `ZAP_USER`, `ZAP_PASSWORD` | Projeto, senha mascarada: usuário só do scan, **sem papel** (o scan ativo escreve o que o usuário puder) |
 | `INGRESS_PORTA_PUBLICA` | Grupo, só quando o Ingress é aberto de fora por outra porta (aqui, `8444`). Muda só o link do ambiente no GitLab; smoke e ZAP seguem pela `APP_URL` |
 | `SMOKE_EXTRA_URLS` | Opcional: URLs completas a mais pro smoke-test, separadas por espaço (monorepo: a API no host próprio) |
 
@@ -344,7 +346,7 @@ docs/          pipeline trunk-based, contrato v2 com a Esteira e o pipeline do p
 
 1. **Servidor do contrato v2** na `esteira-api`: o template já implementa o cliente (`esteira-abrir`), falta o endpoint (specs `E*` da Esteira). Enquanto isso, os repositórios da própria Esteira usam `ESTEIRA_FALLBACK=true`.
 3. **Primeiro teste ponta a ponta no GitLab real**: o build (BuildKit no runner `k8s-build`), o digest, o commit no repo de deploy e a espera do Argo foram provados numa pipeline de teste do `esteira-api`. O encadeamento completo do template (trigger, ref `fluxo/<id>`, dotenv entre jobs, `id_token`, variáveis com escopo de ambiente, pipeline por Destino) ainda não rodou no gitlab.com com esta versão.
-4. **Scan autenticado do ZAP**: sem login, o scan de API só vê o que responde sem sessão (quase tudo dá 401).
+4. **Scan autenticado do ZAP**: existe (variáveis `ZAP_*`), sem MFA e só para login por tela com cookie de sessão.
 5. **Smoke e ZAP no `production`**: o `promocao` faz smoke; DAST passivo ficou fora.
 6. **Jobs como UID 1000**: build, testes, Trivy, Opengrep, Checkov, BetterLeaks, gate e ZAP agora rodam sem root, com seccomp padrão, `drop ALL` e rede só na 443. Os que só trocaram `apk add` por uma imagem com as ferramentas estão validados; os demais ainda precisam rodar no runner real para confirmar que não dependem de root.
 7. **Flags, rótulo e preview**: testados só fora do GitLab (`tools/tests/`); falta rodar no pipeline real.
