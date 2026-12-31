@@ -20,7 +20,7 @@ cat > "$TMP/r.json" <<'JSON'
   "findings": [
     {"tool":"trivy-image-web","severity":"LOW","title":"b","ruleId":"CVE-2"},
     {"tool":"trivy-image-web","severity":"CRITICAL","title":"a","ruleId":"CVE-1","filePath":"x","line":0},
-    {"tool":"checkov","severity":"UNKNOWN","title":"","ruleId":"CKV_1","line":3} ] }
+    {"tool":"checkov","severity":"UNKNOWN","title":"","ruleId":"CKV_1","line":3,"snippet":"RUN x"} ] }
 JSON
 AnalisesDoRelatorio "$TMP/r.json" > "$TMP/a.json"
 OK=0; FALHAS=0
@@ -32,6 +32,8 @@ caso "severidade desconhecida vira info" '.[1].achados[0].severidade == "info"'
 caso "título vazio não vai vazio" '.[1].achados[0].titulo == "achado"'
 caso "ferramenta sem relatório é erro" '.[2].veredito == "erro"'
 caso "sem achado é aprovado" '.[3].veredito == "aprovado" and (.[3].achados | length) == 0'
+caso "trecho segue para a Esteira" '.[1].achados[0].trecho == "RUN x"'
+caso "sem trecho, sem campo" '.[0].achados[0] | has("trecho") | not'
 caso "escopo e tipo do contrato" 'all(.[]; .escopo == "artefato" and .tipo == "ferramenta")'
 echo "$OK ok, $FALHAS falhas"
 [ "$FALHAS" -eq 0 ]

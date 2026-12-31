@@ -7,4 +7,5 @@ public sealed record Finding(
     string? RuleId,
     string? FilePath,
     int? Line,
-    string? Description);
+    string? Description,
+    string? Snippet = null);

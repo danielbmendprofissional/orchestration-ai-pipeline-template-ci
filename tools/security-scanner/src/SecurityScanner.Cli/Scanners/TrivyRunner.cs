@@ -59,7 +59,7 @@ public sealed class TrivyRunner : IScanRunner
                         RuleId: id,
                         FilePath: target,
                         Line: null,
-                        Description: pkg is null ? null : $"pacote: {pkg}"));
+                        Description: Pacote(v, pkg)));
                 }
             }
 
@@ -82,18 +82,51 @@ public sealed class TrivyRunner : IScanRunner
             {
                 foreach (var m in miscs.EnumerateArray())
                 {
+                    var (inicio, trecho) = Causa(m);
                     findings.Add(new Finding(
                         Tool: toolName,
                         Severity: m.TryGetProperty("Severity", out var sev) ? sev.GetString() ?? "UNKNOWN" : "UNKNOWN",
                         Title: m.TryGetProperty("Title", out var ti) ? ti.GetString() ?? "" : "",
                         RuleId: m.TryGetProperty("ID", out var id) ? id.GetString() : null,
                         FilePath: target,
-                        Line: null,
-                        Description: null));
+                        Line: inicio,
+                        Description: null,
+                        Snippet: trecho));
                 }
             }
         }
 
         return findings;
+    }
+
+    // Dependência não tem linha: o que localiza é o arquivo, o pacote e a versão.
+    private static string? Pacote(JsonElement v, string? pkg)
+    {
+        if (pkg is null)
+            return null;
+
+        var instalada = v.TryGetProperty("InstalledVersion", out var i) ? i.GetString() : null;
+        var corrigida = v.TryGetProperty("FixedVersion", out var f) ? f.GetString() : null;
+        return $"pacote: {pkg}"
+            + (string.IsNullOrEmpty(instalada) ? "" : $" {instalada}")
+            + (string.IsNullOrEmpty(corrigida) ? "" : $" · corrigido em {corrigida}");
+    }
+
+    private static (int? Linha, string? Trecho) Causa(JsonElement misconfiguracao)
+    {
+        if (!misconfiguracao.TryGetProperty("CauseMetadata", out var causa))
+            return (null, null);
+
+        int? inicio = causa.TryGetProperty("StartLine", out var s) && s.ValueKind == JsonValueKind.Number && s.GetInt32() > 0
+            ? s.GetInt32()
+            : null;
+
+        if (!causa.TryGetProperty("Code", out var codigo) || !codigo.TryGetProperty("Lines", out var linhas)
+            || linhas.ValueKind != JsonValueKind.Array)
+            return (inicio, null);
+
+        var texto = string.Join('\n', linhas.EnumerateArray()
+            .Select(l => l.TryGetProperty("Content", out var c) ? c.GetString() ?? "" : ""));
+        return (inicio, Reporting.Trecho.Cortar(texto));
     }
 }

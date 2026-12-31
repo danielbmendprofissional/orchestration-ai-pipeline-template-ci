@@ -32,12 +32,15 @@
                     regra_id: (.ruleId | cortar(200)),
                     arquivo: (.filePath | cortar(500)),
                     linha: (if (.line // 0) >= 1 then .line else null end),
-                    descricao: (.description | cortar(500)) }
+                    descricao: (.description | cortar(500)),
+                    trecho: (.snippet | cortar(1000)) }
                 | limpar ] as $achados
             | { fonte: ($o.tool | ascii_downcase | gsub("[^a-z0-9-]"; "-") | .[0:64]),
                 tipo: "ferramenta", escopo: "artefato",
                 veredito: (if ($o.success | not) then "erro" elif ($achados | length) > 0 then "reprovado" else "aprovado" end),
-                achados: ($achados | sort_by(ordem) | .[0:2000]) } ]
+                achados: ($achados | sort_by(ordem) | .[0:2000]
+                  # corpo do envio tem teto de 2 MB: trecho só nos 300 achados mais graves de cada ferramenta
+                  | to_entries | map(if .key < 300 then .value else (.value | del(.trecho)) end)) } ]
         ' "$1"
       }
       # <<< conversao

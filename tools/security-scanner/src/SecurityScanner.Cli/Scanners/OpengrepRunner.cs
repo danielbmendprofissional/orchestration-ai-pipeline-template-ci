@@ -82,7 +82,8 @@ public sealed class OpengrepRunner : IScanRunner
                 RuleId: r.TryGetProperty("check_id", out var id) ? id.GetString() : null,
                 FilePath: r.TryGetProperty("path", out var p) ? p.GetString() : null,
                 Line: line,
-                Description: null));
+                Description: null,
+                Snippet: extra.TryGetProperty("lines", out var linhas) ? Trecho.Cortar(linhas.GetString()) : null));
         }
 
         return findings;

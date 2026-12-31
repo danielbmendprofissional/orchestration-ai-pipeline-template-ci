@@ -81,6 +81,19 @@ public sealed class CheckovRunner : IScanRunner
             RuleId: check.TryGetProperty("check_id", out var id) ? id.GetString() : null,
             FilePath: check.TryGetProperty("file_path", out var fp) ? fp.GetString() : null,
             Line: line,
-            Description: check.TryGetProperty("resource", out var resource) ? resource.GetString() : null);
+            Description: check.TryGetProperty("resource", out var resource) ? resource.GetString() : null,
+            Snippet: Codigo(check));
+    }
+
+    // code_block: [[numero, "linha\n"], ...]
+    private static string? Codigo(JsonElement check)
+    {
+        if (!check.TryGetProperty("code_block", out var bloco) || bloco.ValueKind != JsonValueKind.Array)
+            return null;
+
+        var linhas = bloco.EnumerateArray()
+            .Where(l => l.ValueKind == JsonValueKind.Array && l.GetArrayLength() > 1)
+            .Select(l => (l[1].GetString() ?? "").TrimEnd('\r', '\n'));
+        return Trecho.Cortar(string.Join('\n', linhas));
     }
 }

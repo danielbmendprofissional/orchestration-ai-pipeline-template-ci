@@ -10,7 +10,8 @@ public static class ConsolidatedReportBuilder
         IReadOnlyList<ScanOutcome> outcomes,
         IgnoreRules? ignoreRules = null)
     {
-        var all = outcomes.SelectMany(o => o.Findings).ToList();
+        // Antes de filtrar: um segredo ignorado continua sendo segredo.
+        var all = Trecho.Proteger(outcomes.SelectMany(o => o.Findings).ToList()).ToList();
         // Where, não Except: Finding é record e Except deduplicaria achados idênticos.
         var suppressed = ignoreRules is null ? [] : all.Where(ignoreRules.Matches).ToList();
         var findings = ignoreRules is null ? all : all.Where(f => !ignoreRules.Matches(f)).ToList();
@@ -19,7 +20,10 @@ public static class ConsolidatedReportBuilder
             .GroupBy(f => NormalizeSeverity(f.Severity))
             .ToDictionary(g => g.Key, g => g.Count());
 
-        return new ConsolidatedReport(runId, target, DateTimeOffset.UtcNow, outcomes, findings, bySeverity, suppressed);
+        // O consolidado repete os achados por ferramenta: os dois saem protegidos.
+        var protegidos = outcomes.Select(o => o with { Findings = Trecho.Proteger(o.Findings) }).ToList();
+
+        return new ConsolidatedReport(runId, target, DateTimeOffset.UtcNow, protegidos, findings, bySeverity, suppressed);
     }
 
     // ERROR é a severidade mais alta das regras no formato Semgrep/Opengrep, mas no
