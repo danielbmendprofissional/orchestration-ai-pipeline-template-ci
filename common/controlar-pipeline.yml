@@ -194,6 +194,8 @@
       # Destinos do Ambiente (campo `destinos` do esteira-abrir). `null` = a Esteira não informou
       # (Esteira antiga, ESTEIRA_FALLBACK=true, processo sem abrir): o deploy usa as variáveis do GitLab.
       DESTINOS=null
+      # Scan do DAST: o que a Esteira responder no abrir vale mais que a variável do projeto.
+      SCAN="${DAST_SCAN:-desligado}"
       case "$PROCESS" in
         fluxo|promocao|rollback|flag|liberacao|rotulo)
           if [ "$FALLBACK" = "true" ]; then
@@ -231,6 +233,7 @@
             jq -e '(.destinos == null) or (.destinos | type == "array")' resposta.json >/dev/null \
               || Erro "resposta da Esteira com 'destinos' inválido (esperado: lista)"
             DESTINOS=$(jq -c '.destinos' resposta.json)
+            SCAN=$(jq -r --arg atual "$SCAN" '.dast // $atual' resposta.json)
             echo "[INFO] Destinos do Ambiente: $(printf '%s' "$DESTINOS" | jq -r 'if . == null then "<não informados: deploy com as variáveis do GitLab>" elif length == 0 then "<nenhum: deploy pulado>" else (map(.nome) | join(", ")) end')"
           fi
           ;;
@@ -258,9 +261,14 @@
       fi
 
       ZAP_MODE=none
-      case "$PROCESS:$ENV_NAME" in
-        fluxo:qa) ZAP_MODE=active ;;
-        liberacao:*) ZAP_MODE=passive ;;
+      case "$SCAN" in
+        completo|superficial)
+          case "$PROCESS:$ENV_NAME" in
+            fluxo:qa) if [ "$SCAN" = completo ]; then ZAP_MODE=active; else ZAP_MODE=passive; fi ;;
+            promocao:hml|liberacao:*) ZAP_MODE=passive ;;
+          esac ;;
+        desligado) ;;
+        *) Erro "DAST_SCAN é completo, superficial ou desligado (recebido: $SCAN)" ;;
       esac
 
       # no `flag` e na `liberacao` o estado é completo: vazio = tudo desligado. Sem a Esteira, quem

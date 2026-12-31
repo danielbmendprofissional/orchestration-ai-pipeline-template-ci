@@ -35,9 +35,10 @@ variables:
   GET_SOURCES_ATTEMPTS: "3"
   ARTIFACT_DOWNLOAD_ATTEMPTS: "3"
   RESTORE_CACHE_ATTEMPTS: "3"
-  # DAST (ZAP) no qa: opcional, porque o scan ativo é demorado. O projeto liga com "true" no .gitlab-ci.yml
-  # (ou marca no New pipeline).
-  DAST_ENABLED: "false"
+  # DAST (ZAP): completo | superficial | desligado. Completo e superficial diferem só no qa; em hml e produção o scan é
+  # sempre superficial. Em aplicação gerenciada quem decide é a Esteira (por Projeto); esta variável vale para quem fica
+  # fora dela, no .gitlab-ci.yml do projeto ou escolhida no New pipeline.
+  DAST_SCAN: "desligado"
   # Runners do cluster (executor Kubernetes, sem privileged): o geral (`k8s-linux`) roda todos os jobs,
   # menos o build da imagem, que roda no runner só de build (`k8s-build`, BuildKit rootless).
   RUNNER_TAG: "k8s-linux"

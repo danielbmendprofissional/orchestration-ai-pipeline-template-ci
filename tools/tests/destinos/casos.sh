@@ -3,6 +3,7 @@
 # Uso: sh casos.sh <gerador.sh>   (precisa de jq e yq no PATH; o run.sh cuida disso)
 set -u
 GERADOR="$1"
+MODO="$2"
 TMP=$(mktemp -d)
 FALHAS=0
 TOTAL=0
@@ -84,9 +85,6 @@ saiu c6f 1 && passa "quebra de linha no valor (injeção no dotenv/YAML)" || fal
 echo "[caso 7] DAST no pipeline gerado, contra o 1º Destino, depois do smoke do último"
 tem c1 'dast-zap' deploy-destinos.yml && falha "sem ZAP_MODE não há DAST" || passa "sem ZAP_MODE não há DAST"
 export ZAP_MODE=active
-roda c7d '[{"nome":"a","ordem":1}]'
-tem c7d 'dast-zap' deploy-destinos.yml && falha "DAST desligado por padrão" || passa "DAST desligado por padrão"
-export DAST_ENABLED=true
 roda c7 '[{"nome":"a","ordem":1},{"nome":"b","ordem":2}]'
 Y="$TMP/c7/deploy-destinos.yml"
 yq e '.' "$Y" > /dev/null 2>&1 && passa "YAML válido" || falha "YAML válido"
@@ -99,7 +97,23 @@ tem c7b 'dast-zap' deploy-destinos.yml && falha "SKIP_SECURITY tira o DAST" || p
 unset SKIP_SECURITY
 roda c7c '[]'
 tem c7c 'dast-zap' deploy-destinos.yml && falha "sem Destino não há DAST" || passa "sem Destino não há DAST"
-unset ZAP_MODE DAST_ENABLED
+unset ZAP_MODE
+
+echo "[caso 8] ZAP_MODE pela escolha do scan, processo e ambiente"
+# o trecho que decide, tirado do próprio controlar-pipeline.yml pelo run.sh
+BLOCO=$(cat "$MODO")
+modo() { SCAN=$1 PROCESS=$2 ENV_NAME=$3 sh -c "Erro() { echo erro; exit 1; }; $BLOCO
+echo \$ZAP_MODE"; }
+for c in completo:fluxo:qa:active superficial:fluxo:qa:passive desligado:fluxo:qa:none \
+         completo:promocao:hml:passive superficial:promocao:hml:passive desligado:promocao:hml:none \
+         completo:liberacao:production:passive desligado:liberacao:production:none \
+         completo:promocao:production:none superficial:rollback:qa:none talvez:fluxo:qa:erro; do
+  IFS=: read -r s p a quer <<EOC
+$c
+EOC
+  veio=$(modo "$s" "$p" "$a") || true
+  [ "$veio" = "$quer" ] && passa "$s $p $a = $quer" || falha "$s $p $a = $quer (veio: $veio)"
+done
 
 echo "[caso] promoção com versão rotula o que foi promovido"
 export PIPELINE_PROCESS=promocao PIPELINE_VERSION=1.2.0

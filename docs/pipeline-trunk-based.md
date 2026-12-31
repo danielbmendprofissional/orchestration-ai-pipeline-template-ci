@@ -51,11 +51,12 @@ Só existem `main`, `feature/*` e `hotfix/*`. **Ambiente não é branch.** O Art
 
 ## DAST
 
-Opcional: roda só com `DAST_ENABLED: "true"`.
+O escopo é escolhido por projeto: **completo**, **superficial** ou **desligado**. Em aplicação gerenciada a escolha fica na Esteira (aba DAST, por Aprovador técnico ou MOR; o padrão é superficial) e chega na resposta do `esteira-abrir`. Fora dela, é a variável `DAST_SCAN` (padrão `desligado`).
 
 | Onde | `ZAP_MODE` | Efeito |
 |---|---|---|
-| `qa` | `active` | `zap-full-scan`. Bloqueia crítica e alta, salvo Exceção |
+| `qa`, completo | `active` | scan ativo (com login, se configurado). Bloqueia crítica e alta, salvo Exceção |
+| `qa`, superficial | `passive` | `zap-baseline`. Mesma regra |
 | `hml` | `passive` | `zap-baseline`. Mesma regra |
 | produção (depois da Liberação) | `passive` | só **alerta** (job laranja): vira desligar o flag, hotfix ou nova Fatia; nunca reverte sozinho |
 | review, main, rollback | `none` | nenhum |

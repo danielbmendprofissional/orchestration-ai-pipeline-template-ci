@@ -155,7 +155,7 @@ Substituir `hardening-uri`/`hardening-locations`/`security-headers` remove as pr
 | `ARGOCD_APP` | Opcional. Por convenção é `<domínio>-<app>-<ambiente>` (domínio = grupo do GitLab; app = projeto sem o prefixo). Quem foge declara `APP_NAME` |
 | `DEPLOY_OVERLAY_DIR` | Pasta, no repo de deploy, com uma subpasta por ambiente (ex: `apps/esteira/api/overlays` → o deploy de `qa` mexe em `apps/esteira/api/overlays/qa`) |
 | `APP_URL` | Opcional. Sem ela, o deploy usa o host do Ingress do overlay e o passa ao smoke e ao ZAP |
-| `DAST_ENABLED` | `"true"` liga o ZAP no qa (padrão `"false"`: o scan ativo é demorado) |
+| `DAST_SCAN` | `completo`, `superficial` ou `desligado` (padrão `desligado`). Completo e superficial diferem só no qa; hml e produção são sempre superficiais. Em aplicação gerenciada quem decide é a Esteira, por projeto |
 | `OPENAPI_PATH` | Projeto de API (ex: `/openapi/v1.json`): no qa o ZAP faz o scan de API guiado pelo documento. O passivo (produção) não o usa |
 | `INGRESS_CONNECT_TO` | Grupo, só em cluster local: `traefik.kube-system.svc:443`. O `curl` do smoke e o do `esteira-abrir` conectam aí |
 | `INGRESS_CA_CERT` | Grupo, só com autoridade local: certificado público da CA em base64 (Variable, Masked and hidden) |
@@ -248,7 +248,7 @@ Erro de script, teste ou gate **não** repete. O `default` não passa para pipel
 | Checkov | `security-checkov` | `mr`, `main`; `fluxo` na gerenciada | IaC: Dockerfiles (no `fluxo`, também os gerados pelo template) e os manifestos do `deploy-apps` montados com kustomize (no `fluxo`; na Esteira, na `main`) |
 | BetterLeaks | `security-betterleaks` | `mr`, `main`; `fluxo` na gerenciada | Segredos no histórico do git da branch; valor antigo que não é segredo vai no `.betterleaksignore` |
 | Trivy (image) | `security-trivy-image` | `fluxo` | CVEs da imagem, por digest |
-| ZAP | `dast-zap` + `dast-gate` | depois do deploy, no pipeline por Destino | DAST **ativo** no qa, só com `DAST_ENABLED: "true"` |
+| ZAP | `dast-zap` + `dast-gate` | depois do deploy, no pipeline por Destino | DAST no qa (ativo no `completo`, passivo no `superficial`), no hml e na liberação em produção (passivo) |
 
 **Gate** (`security-gate`, imagem `tools/security-scanner`, comando `aggregate`): achado em `SECURITY_FAIL_ON` **só avisa na `mr`** (job laranja), **bloqueia no `fluxo`** (salvo Exceção aprovada na Esteira; o Atalho não pula o gate). Na `main`, **avisa nas aplicações gerenciadas pela Esteira** e bloqueia só com `ESTEIRA_FALLBACK=true`: barrar a `main` impedia a Entrega de abrir, e é dentro dela que a falha pode receber Exceção. Relatório consolidado JSON + PDF como artifact; cada achado leva arquivo, linha e, quando a ferramenta informa, o trecho do código (`snippet`), omitido onde possa haver segredo. O DAST roda depois do deploy: não impede aquele deploy, deixa a pipeline vermelha antes da próxima promoção; **em produção só alerta** (job laranja).
 
@@ -347,6 +347,6 @@ docs/          pipeline trunk-based, contrato v2 com a Esteira e o pipeline do p
 1. **Servidor do contrato v2** na `esteira-api`: o template já implementa o cliente (`esteira-abrir`), falta o endpoint (specs `E*` da Esteira). Enquanto isso, os repositórios da própria Esteira usam `ESTEIRA_FALLBACK=true`.
 3. **Primeiro teste ponta a ponta no GitLab real**: o build (BuildKit no runner `k8s-build`), o digest, o commit no repo de deploy e a espera do Argo foram provados numa pipeline de teste do `esteira-api`. O encadeamento completo do template (trigger, ref `fluxo/<id>`, dotenv entre jobs, `id_token`, variáveis com escopo de ambiente, pipeline por Destino) ainda não rodou no gitlab.com com esta versão.
 4. **Scan autenticado do ZAP**: existe (variáveis `ZAP_*`), sem MFA e só para login por tela com cookie de sessão.
-5. **Smoke e ZAP no `production`**: o `promocao` faz smoke; DAST passivo ficou fora.
+5. **Smoke e ZAP no `production`**: o `promocao` faz smoke; o DAST passivo roda na `liberacao`.
 6. **Jobs como UID 1000**: build, testes, Trivy, Opengrep, Checkov, BetterLeaks, gate e ZAP agora rodam sem root, com seccomp padrão, `drop ALL` e rede só na 443. Os que só trocaram `apk add` por uma imagem com as ferramentas estão validados; os demais ainda precisam rodar no runner real para confirmar que não dependem de root.
 7. **Flags, rótulo e preview**: testados só fora do GitLab (`tools/tests/`); falta rodar no pipeline real.

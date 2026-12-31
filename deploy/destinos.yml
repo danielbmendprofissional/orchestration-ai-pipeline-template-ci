@@ -165,8 +165,8 @@
       done
 
       # DAST (ZAP) uma vez, contra o 1º Destino (a URL vem do deploy dele), depois do smoke do último
-      case "${DAST_ENABLED:-false}:${SKIP_SECURITY:-false}:${ZAP_MODE:-none}:$QTD" in
-        false:*|*:true:*|*:none:*|*:0) ;;
+      case "${SKIP_SECURITY:-false}:${ZAP_MODE:-none}:$QTD" in
+        true:*|*:none:*|*:0) ;;
         *)
           {
             echo ""

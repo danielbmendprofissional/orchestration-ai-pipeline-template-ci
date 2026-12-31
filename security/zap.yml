@@ -10,6 +10,9 @@
 #                                                (depois da Liberação) só ALERTA — nunca reverte sozinho
 #     none     review, main, rollback            nenhum DAST
 #
+# O escopo é escolhido por projeto (DAST_SCAN, ou o "dast" que a Esteira responde no abrir): completo usa o ativo no
+# qa; superficial usa o passivo também no qa; desligado não roda em ambiente nenhum.
+#
 # Varredura ativa nunca em hml nem em produção. O ZAP roda num Pod de job e chega no ambiente
 # pelo Ingress (APP_URL, que vem do deploy). A NetworkPolicy do namespace de build libera só o Ingress.
 # Projeto de API declara OPENAPI_PATH (ex.: /openapi/v1.json): aí o scan ativo é o de API, guiado pelo documento.
