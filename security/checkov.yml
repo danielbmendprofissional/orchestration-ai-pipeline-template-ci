@@ -1,9 +1,13 @@
 # ============================================================
 # =                TEMPLATE SEGURANÇA - CHECKOV (IaC)
 # ============================================================
-# Misconfiguração de Dockerfile, manifests Kubernetes/Kustomize e workflows.
-# Sem API key da Prisma Cloud o Checkov não informa severidade: os achados
-# entram no relatório como UNKNOWN e não bloqueiam o gate — são informativos.
+# Misconfiguração de Dockerfile e manifests Kubernetes. O que a aplicação publica quase todo não mora no
+# repositório dela, então o job junta antes de analisar:
+#   - os Dockerfiles que o job de imagem usou (artefato .ci-docker/), no fluxo;
+#   - os manifestos do repositório de deploy, montados com kustomize (o mesmo YAML que o Argo CD aplica),
+#     no fluxo e, nos repositórios da própria Esteira (sem scan de código no fluxo), na main.
+# Sem API key da Prisma Cloud o Checkov não informa severidade: os achados entram no relatório como UNKNOWN
+# e não bloqueiam o gate — são informativos.
 .checkov:
   stage: security
   image:
@@ -13,9 +17,36 @@
     - $RUNNER_TAG
   timeout: 20 minutes
   interruptible: true
+  variables:
+    DEPLOY_REPO: orchestration-ai/ai-pipeline/deploy-apps
+    DEPLOY_BRANCH: main
   script:
     - |
       set -eu
+
+      if [ -d .ci-docker ]; then
+        mkdir -p dockerfiles-do-template
+        cp .ci-docker/*.Dockerfile dockerfiles-do-template/
+      fi
+
+      if [ "${PIPELINE_PROCESS:-}" = "fluxo" ] || { [ "${PIPELINE_PROCESS:-}" = "main" ] && [ "${ESTEIRA_FALLBACK:-}" = "true" ]; }; then
+        export HOME=/tmp
+        DOMINIO="${CI_PROJECT_NAMESPACE##*/}"
+        APP="${APP_NAME:-${CI_PROJECT_NAME#"$DOMINIO"-}}"
+        OVERLAYS="${DEPLOY_OVERLAY_DIR:-apps/$DOMINIO/$APP/overlays}"
+        git clone --quiet --depth 1 --branch "$DEPLOY_BRANCH" "${DEPLOY_REPO_URL:-https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_FQDN}/${DEPLOY_REPO}.git}" /tmp/deploy-repo >/dev/null 2>&1 \
+          || { echo "[ERRO] não consegui clonar $DEPLOY_REPO para ler os manifestos"; exit 1; }
+        mkdir -p manifestos-de-deploy
+        for overlay in /tmp/deploy-repo/"$OVERLAYS"/*/; do
+          [ -f "${overlay}kustomization.yaml" ] || continue
+          env=$(basename "$overlay")
+          kustomize build "$overlay" > "manifestos-de-deploy/$env.yaml" \
+            || { echo "[ERRO] kustomize build falhou em $OVERLAYS/$env"; exit 1; }
+          echo "[INFO] manifestos de $env montados"
+        done
+        [ -n "$(ls manifestos-de-deploy)" ] || echo "[AVISO] nenhum overlay em $DEPLOY_REPO/$OVERLAYS: os manifestos não foram analisados"
+      fi
+
       checkov -d . --framework dockerfile kubernetes kustomize \
         --skip-path publish --skip-path node_modules \
         -o json --output-file-path checkov-out --soft-fail --quiet || true

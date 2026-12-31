@@ -1,8 +1,10 @@
 # ============================================================
 # =              TEMPLATE SEGURANÇA - BETTERLEAKS (SECRETS)
 # ============================================================
-# Detecção de segredos no código (sucessor do Gitleaks, mesmo autor).
-# Escaneia o conteúdo do checkout — segredo encontrado é sempre HIGH no gate.
+# Detecção de segredos no histórico do git da branch (sucessor do Gitleaks, mesmo autor): segredo apagado num
+# commit posterior continua no histórico e é achado. Sempre HIGH no gate.
+# Valor antigo que não é segredo vai no .betterleaksignore do projeto, uma linha por ocorrência
+# (o Fingerprint do betterleaks.json: commit:arquivo:regra:linha).
 .betterleaks:
   stage: security
   image:
@@ -12,11 +14,19 @@
     - $RUNNER_TAG
   timeout: 10 minutes
   interruptible: true
+  variables:
+    GIT_DEPTH: "0"
   script:
     - |
       set -eu
+      git config --global --add safe.directory "$CI_PROJECT_DIR"
+      # Clone raso esconderia o histórico e o job passaria sem ler nada.
+      if [ "$(git rev-parse --is-shallow-repository)" != "false" ]; then
+        echo "[ERRO] o checkout veio raso: o BetterLeaks precisa do histórico inteiro"
+        exit 1
+      fi
       # sai com código != 0 quando encontra segredo — esperado, quem decide é o gate
-      betterleaks dir --report-format json --report-path betterleaks.json . || true
+      betterleaks git --log-opts=HEAD --report-format json --report-path betterleaks.json . || true
 
       if [ ! -f betterleaks.json ]; then
         echo "[ERRO] BetterLeaks não gerou betterleaks.json"

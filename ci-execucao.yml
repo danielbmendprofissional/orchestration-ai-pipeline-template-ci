@@ -137,9 +137,13 @@ security-opengrep:
   rules:
     - !reference [.rules-security-code, rules]
 
+# No fluxo espera a imagem, que entrega os Dockerfiles usados no build.
 security-checkov:
   extends: .checkov
-  needs: []
+  needs:
+    - job: build-image
+      artifacts: true
+      optional: true
   rules:
     - !reference [.rules-security-code, rules]
 

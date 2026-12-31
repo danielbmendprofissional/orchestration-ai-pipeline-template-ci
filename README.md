@@ -242,8 +242,8 @@ Erro de script, teste ou gate **não** repete. O `default` não passa para pipel
 |---|---|---|---|
 | Trivy (fs) | `security-trivy-fs` | `mr`, `main`; `fluxo` na gerenciada | SCA — NuGet/npm |
 | Opengrep | `security-opengrep` | `mr`, `main`; `fluxo` na gerenciada | SAST (regras do pacote + `.opengrep/` do projeto) |
-| Checkov | `security-checkov` | `mr`, `main`; `fluxo` na gerenciada | IaC — Dockerfile, Kubernetes, Kustomize |
-| BetterLeaks | `security-betterleaks` | `mr`, `main`; `fluxo` na gerenciada | Segredos no código |
+| Checkov | `security-checkov` | `mr`, `main`; `fluxo` na gerenciada | IaC: Dockerfiles (no `fluxo`, também os gerados pelo template) e os manifestos do `deploy-apps` montados com kustomize (no `fluxo`; na Esteira, na `main`) |
+| BetterLeaks | `security-betterleaks` | `mr`, `main`; `fluxo` na gerenciada | Segredos no histórico do git da branch; valor antigo que não é segredo vai no `.betterleaksignore` |
 | Trivy (image) | `security-trivy-image` | `fluxo` | CVEs da imagem, por digest |
 | ZAP | `dast-zap` + `dast-gate` | depois do deploy, no pipeline por Destino | DAST **ativo** no qa, só com `DAST_ENABLED: "true"` |
 

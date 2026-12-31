@@ -223,6 +223,10 @@
         echo "--------------------------------------"
         echo "[INFO] $name → $repo"
 
+        # O Dockerfile é gerado mesmo quando a imagem já existe: o Checkov o analisa (artefato .ci-docker/).
+        dockerfile=""
+        if [ -d "publish/$name" ]; then dockerfile=$(DockerfileDe "$name" "$kind"); fi
+
         # O Artefato oficial nasce uma vez por SHA. A prévia é descartável e sempre constrói.
         if [ "$MODE" = build ]; then
           digest=$(DigestPublicado "$repo" "$PIPELINE_TAG")
@@ -237,7 +241,6 @@
           echo "[ERRO] publish/$name ausente — o artifact do build não chegou (confira o needs do job)"
           exit 1
         fi
-        dockerfile=$(DockerfileDe "$name" "$kind")
 
         # Contexto = raiz do repo (com publish/). O Dockerfile fica em outra pasta: --local dockerfile
         # aponta a pasta e --opt filename o arquivo. Os rótulos OCI vão como --opt label:.
@@ -266,5 +269,7 @@
       echo "IMAGE_REFS=$REFS" >> image.env
       echo "[INFO] IMAGE_REFS=$REFS"
   artifacts:
+    paths:
+      - .ci-docker/
     reports:
       dotenv: image.env
