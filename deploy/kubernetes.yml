@@ -46,6 +46,7 @@
 #   DEPLOY_OVERLAY_DIR  pasta, no repo de deploy, que tem uma subpasta por ambiente
 #                       (ex: apps/esteira/api/overlays → usa apps/esteira/api/overlays/qa)
 #   APP_URL             URL do ambiente. Sem ela, o job usa o host do Ingress do overlay e a passa ao smoke e ao ZAP
+#   INGRESS_PORTA_PUBLICA  porta por onde se abre o Ingress de fora, quando não é a 443. Só muda o link do GitLab
 #
 # Variáveis do projeto (defaults):
 #   DEPLOY_REPO         orchestration-ai/ai-pipeline/deploy-apps (manifestos das aplicações)
@@ -126,7 +127,7 @@
   resource_group: deploy-$PIPELINE_ENV
   environment:
     name: $PIPELINE_ENV
-    url: $APP_URL
+    url: $LINK_AMBIENTE
   id_tokens:
     ARGOCD_ID_TOKEN:
       aud: https://$ARGOCD_SERVER
@@ -279,6 +280,19 @@
       if [ -n "${APP_URL:-}" ]; then
         echo "APP_URL=$APP_URL" > "$CI_PROJECT_DIR/deploy.env"
         echo "[INFO] URL do ambiente: $APP_URL"
+        # O link mostrado no GitLab é o de quem abre de fora. Smoke e ZAP seguem na APP_URL, de dentro do cluster.
+        # >>> link
+        LINK="$APP_URL"
+        if [ -n "${INGRESS_PORTA_PUBLICA:-}" ]; then
+          RESTO="${APP_URL#*://}"
+          SERVIDOR="${RESTO%%/*}"
+          case "$SERVIDOR" in
+            *:*) ;; # a URL já diz a porta
+            *) LINK="${APP_URL%%://*}://$SERVIDOR:$INGRESS_PORTA_PUBLICA${RESTO#"$SERVIDOR"}" ;;
+          esac
+        fi
+        echo "LINK_AMBIENTE=$LINK" >> "$CI_PROJECT_DIR/deploy.env"
+        # <<< link
       else
         : > "$CI_PROJECT_DIR/deploy.env"
         echo "[AVISO] overlay sem Ingress: smoke e ZAP ficam sem URL"

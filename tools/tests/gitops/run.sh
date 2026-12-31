@@ -19,6 +19,7 @@ trecho deploy/kubernetes.yml flags
 trecho deploy/preview.yml preview
 trecho deploy/kubernetes.yml vencidos
 trecho deploy/rotulo.yml rotulo
+trecho deploy/kubernetes.yml link
 # o script inteiro do controlar-pipeline
 tr -d '\r' < "$RAIZ/common/controlar-pipeline.yml" | yq '.[".controlar-pipeline"].script[0]' > "$TMP/controle.sh"
 
@@ -177,4 +178,13 @@ rotulo BUILD_DOTNET=true DOTNET_APPS="api=x.csproj" EF_PROJECT=d PIPELINE_TAG=$S
 [ "$(wc -l < marcadas)" = 2 ] && ok "rótulo marca api e migrator" || ko "rótulo marca api e migrator"
 rotulo ROTULO_REFS="web=reg/app/web@sha256:abc" ARTEFATO=$SHA PIPELINE_VERSION=1.0.0 && ko "versão de outra imagem é recusada" || ok "versão de outra imagem é recusada"
 rotulo BUILD_ANGULAR=true PIPELINE_TAG=$SHA ANGULAR_APP_NAME=nunca && ko "commit não publicado é recusado" || ok "commit não publicado é recusado"
+# link do ambiente no GitLab
+link() { # porta url
+  : > link.env
+  env -u INGRESS_PORTA_PUBLICA ${1:+INGRESS_PORTA_PUBLICA=$1} APP_URL="$2" CI_PROJECT_DIR="$TMP" sh -c 'set -eu; . "$0"; mv "$CI_PROJECT_DIR/deploy.env" link.env' "$TMP/link.sh"
+}
+link 8444 https://app.localhost && tem "link ganha a porta pública" 'LINK_AMBIENTE=https://app.localhost:8444' link.env
+link 8444 https://app.localhost/x && tem "link mantém o caminho" 'LINK_AMBIENTE=https://app.localhost:8444/x' link.env
+link 8444 https://app.localhost:9000 && tem "URL com porta fica como está" 'LINK_AMBIENTE=https://app.localhost:9000' link.env
+link "" https://app.localhost && tem "sem a variável nada muda" 'LINK_AMBIENTE=https://app.localhost' link.env
 [ "$FALHAS" -eq 0 ] || exit 1

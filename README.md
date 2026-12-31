@@ -159,6 +159,7 @@ Substituir `hardening-uri`/`hardening-locations`/`security-headers` remove as pr
 | `OPENAPI_PATH` | Projeto de API (ex: `/openapi/v1.json`): o ZAP faz o scan de API guiado pelo documento |
 | `INGRESS_CONNECT_TO` | Grupo, só em cluster local: `traefik.kube-system.svc:443`. O `curl` do smoke e o do `esteira-abrir` conectam aí |
 | `INGRESS_CA_CERT` | Grupo, só com autoridade local: certificado público da CA em base64 (Variable, Masked and hidden) |
+| `INGRESS_PORTA_PUBLICA` | Grupo, só quando o Ingress é aberto de fora por outra porta (aqui, `8444`). Muda só o link do ambiente no GitLab; smoke e ZAP seguem pela `APP_URL` |
 | `SMOKE_EXTRA_URLS` | Opcional: URLs completas a mais pro smoke-test, separadas por espaço (monorepo: a API no host próprio) |
 
 **Destinos vindos da Esteira.** Quando o `esteira-abrir` devolve `destinos` (contrato `docs/contrato-pipeline-v2.md`), `ARGOCD_APP`, `DEPLOY_OVERLAY_DIR`, `DEPLOY_REPO`, `DEPLOY_BRANCH`, `ARGOCD_TIMEOUT`, `APP_URL`, `SMOKE_EXTRA_URLS` e `HEALTH_PATH` de cada Destino vêm da Esteira e valem **só no job daquele Destino**, por cima destas variáveis. Sem `destinos` na resposta (Esteira antiga, `ESTEIRA_FALLBACK=true`), nada muda: um deploy com as variáveis acima. No GitLab continuam segredos, segurança, globais e o que define o build (`APP_TECHNOLOGY`, `DOTNET_APPS`...).
