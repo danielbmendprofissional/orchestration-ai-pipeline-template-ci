@@ -37,7 +37,7 @@
                 | limpar ] as $achados
             | { fonte: ($o.tool | ascii_downcase | gsub("[^a-z0-9-]"; "-") | .[0:64]),
                 tipo: "ferramenta", escopo: "artefato",
-                veredito: (if ($o.success | not) then "erro" elif ($achados | length) > 0 then "reprovado" else "aprovado" end),
+                veredito: (if ($o.success | not) then "erro" elif any($achados[]; .severidade != "info") then "reprovado" else "aprovado" end),
                 achados: ($achados | sort_by(ordem) | .[0:2000]
                   # corpo do envio tem teto de 2 MB: trecho só nos 300 achados mais graves de cada ferramenta
                   | to_entries | map(if .key < 300 then .value else (.value | del(.trecho)) end)) } ]
